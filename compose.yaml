@@ -1,0 +1,25 @@
+# Dudu com compose próprio, ligado à rede do Amavio para alcançar o endpoint de convites.
+#
+#   cp .env.example .env   # preencha, inclusive AMAVIO_NETWORK
+#   docker compose up -d --build
+#
+# A porta 8081 do Amavio não precisa (e não deve) ser publicada na VM.
+
+services:
+  dudu:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - dudu-data:/data
+    networks:
+      - amavio
+
+volumes:
+  dudu-data:
+
+networks:
+  amavio:
+    external: true
+    # Rede do compose do Amavio (veja com: docker network ls).
+    name: ${AMAVIO_NETWORK:-weddingspages_default}

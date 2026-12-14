@@ -27,6 +27,11 @@ type Config struct {
 
 	// DBPath é o caminho do arquivo SQLite.
 	DBPath string
+
+	// Location é o fuso para ler e mostrar horários dos lembretes.
+	Location *time.Location
+	// DailyHour é a hora local do resumo diário; -1 desliga.
+	DailyHour int
 }
 
 // FromEnv carrega a configuração a partir de os.Getenv.
@@ -80,6 +85,30 @@ func Load(getenv func(string) string) (Config, error) {
 
 	if cfg.DBPath == "" {
 		cfg.DBPath = "dudu.db"
+	}
+
+	tz := get("TIMEZONE")
+	if tz == "" {
+		tz = "America/Sao_Paulo"
+	}
+	if loc, err := time.LoadLocation(tz); err != nil {
+		errs = append(errs, fmt.Errorf("TIMEZONE inválida: %q", tz))
+	} else {
+		cfg.Location = loc
+	}
+
+	cfg.DailyHour = 8
+	switch raw := strings.ToLower(get("DAILY_SUMMARY_HOUR")); raw {
+	case "":
+	case "off", "-1", "nao", "não":
+		cfg.DailyHour = -1
+	default:
+		h, err := strconv.Atoi(raw)
+		if err != nil || h < 0 || h > 23 {
+			errs = append(errs, fmt.Errorf("DAILY_SUMMARY_HOUR inválida: %q (use 0 a 23 ou off)", raw))
+		} else {
+			cfg.DailyHour = h
+		}
 	}
 
 	return cfg, errors.Join(errs...)

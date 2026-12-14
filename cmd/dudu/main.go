@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 	_ "time/tzdata" // fuso America/Sao_Paulo mesmo em imagens sem tzdata
 
 	"github.com/eduardoluiz7/dudu/internal/assistant"
 	"github.com/eduardoluiz7/dudu/internal/config"
 	"github.com/eduardoluiz7/dudu/internal/invites"
+	"github.com/eduardoluiz7/dudu/internal/linkmeta"
 	"github.com/eduardoluiz7/dudu/internal/store"
 	"github.com/eduardoluiz7/dudu/internal/telegram"
 )
@@ -40,8 +42,15 @@ func run(log *slog.Logger) error {
 	defer st.Close()
 
 	inv := invites.NewClient(cfg.InviteAPIURL, cfg.InviteAPIToken, cfg.InviteTimeout, nil)
-	a := assistant.New(st, inv, log, nil)
+	a := assistant.New(assistant.Options{
+		Store:     st,
+		Invites:   inv,
+		Titles:    linkmeta.NewFetcher(8 * time.Second),
+		Log:       log,
+		Location:  cfg.Location,
+		DailyHour: cfg.DailyHour,
+	})
 
-	log.Info("iniciando", "invite_api", cfg.InviteAPIURL, "db", cfg.DBPath, "allowed_user_id", cfg.AllowedUserID)
+	log.Info("iniciando", "invite_api", cfg.InviteAPIURL, "db", cfg.DBPath, "timezone", cfg.Location, "daily_hour", cfg.DailyHour, "allowed_user_id", cfg.AllowedUserID)
 	return telegram.Run(ctx, cfg.TelegramToken, cfg.AllowedUserID, a, log)
 }

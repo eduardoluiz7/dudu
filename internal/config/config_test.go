@@ -37,3 +37,26 @@ func TestLoadErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadTimezoneAndDaily(t *testing.T) {
+	base := map[string]string{
+		"TELEGRAM_BOT_TOKEN":       "123:abc",
+		"TELEGRAM_ALLOWED_USER_ID": "42",
+		"INVITE_API_TOKEN":         "segredo",
+	}
+	cfg, err := Load(env(base))
+	if err != nil || cfg.Location.String() != "America/Sao_Paulo" || cfg.DailyHour != 8 {
+		t.Fatalf("padrões: %+v %v", cfg, err)
+	}
+	base["DAILY_SUMMARY_HOUR"] = "off"
+	base["TIMEZONE"] = "America/Manaus"
+	if cfg, err = Load(env(base)); err != nil || cfg.DailyHour != -1 || cfg.Location.String() != "America/Manaus" {
+		t.Fatalf("off: %+v %v", cfg, err)
+	}
+	base["DAILY_SUMMARY_HOUR"] = "24"
+	base["TIMEZONE"] = "Marte/Olympus"
+	_, err = Load(env(base))
+	if err == nil || !strings.Contains(err.Error(), "DAILY_SUMMARY_HOUR") || !strings.Contains(err.Error(), "TIMEZONE") {
+		t.Fatalf("erros: %v", err)
+	}
+}

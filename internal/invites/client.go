@@ -1,4 +1,4 @@
-// Package invites fala com o endpoint interno de convites do app de casamentos.
+// Package invites fala com o endpoint interno de convites do Amavio.
 package invites
 
 import (

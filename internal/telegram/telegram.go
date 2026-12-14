@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -15,9 +16,13 @@ import (
 // Handler é a parte do Assistant que o adaptador usa.
 type Handler interface {
 	HandleCommand(ctx context.Context, cmd, args string) assistant.Reply
-	HandleText(ctx context.Context, text string) assistant.Reply
+	HandleText(ctx context.Context, text string, links []string) assistant.Reply
 	HandleCallback(ctx context.Context, data string) assistant.Reply
+	Tick(ctx context.Context) []assistant.Reply
 }
+
+// tickEvery é o intervalo em que o Dudu confere lembretes e o resumo diário.
+const tickEvery = 30 * time.Second
 
 // Run inicia o bot e bloqueia até ctx ser cancelado.
 func Run(ctx context.Context, token string, allowedUserID int64, h Handler, log *slog.Logger) error {
@@ -39,6 +44,8 @@ func Run(ctx context.Context, token string, allowedUserID int64, h Handler, log 
 	if _, err := b.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: cmds}); err != nil {
 		log.Warn("não consegui registrar o menu de comandos", "err", err)
 	}
+
+	go ad.tickLoop(ctx, b, allowedUserID)
 
 	log.Info("Dudu no ar (long polling)")
 	b.Start(ctx)
@@ -79,19 +86,55 @@ type adapter struct {
 	log *slog.Logger
 }
 
+// tickLoop manda os lembretes vencidos e o resumo diário. Em chat privado, o chat id é o user id.
+func (a *adapter) tickLoop(ctx context.Context, b *bot.Bot, chatID int64) {
+	t := time.NewTicker(tickEvery)
+	defer t.Stop()
+	for {
+		for _, r := range a.h.Tick(ctx) {
+			a.send(ctx, b, chatID, r)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 func (a *adapter) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 	switch {
 	case u.CallbackQuery != nil:
 		a.handleCallback(ctx, b, u.CallbackQuery)
-	case u.Message != nil && u.Message.Text != "":
+	case u.Message != nil:
+		m := u.Message
+		text, entities := m.Text, m.Entities
+		if text == "" { // foto, vídeo ou documento encaminhado com legenda
+			text, entities = m.Caption, m.CaptionEntities
+		}
+		if text == "" {
+			a.send(ctx, b, m.Chat.ID, assistant.Reply{Text: "Por enquanto eu só entendo texto e links. Mande /ajuda para ver o que eu sei fazer."})
+			return
+		}
 		var r assistant.Reply
-		if cmd, args, ok := ParseCommand(u.Message.Text); ok {
+		if cmd, args, ok := ParseCommand(text); ok {
 			r = a.h.HandleCommand(ctx, cmd, args)
 		} else {
-			r = a.h.HandleText(ctx, u.Message.Text)
+			r = a.h.HandleText(ctx, text, Links(entities))
 		}
-		a.send(ctx, b, u.Message.Chat.ID, r)
+		a.send(ctx, b, m.Chat.ID, r)
 	}
+}
+
+// Links devolve as URLs escondidas em texto (text_link), que não aparecem no texto da mensagem.
+func Links(entities []models.MessageEntity) []string {
+	var out []string
+	for _, e := range entities {
+		if e.Type == models.MessageEntityTypeTextLink && e.URL != "" {
+			out = append(out, e.URL)
+		}
+	}
+	return out
 }
 
 func (a *adapter) handleCallback(ctx context.Context, b *bot.Bot, q *models.CallbackQuery) {

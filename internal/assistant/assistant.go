@@ -48,28 +48,51 @@ type InviteCreator interface {
 	Create(ctx context.Context, note string, hours int) (invites.Invite, error)
 }
 
-// Assistant processa comandos e callbacks.
-type Assistant struct {
-	store   *store.Store
-	invites InviteCreator
-	log     *slog.Logger
-	now     func() time.Time
-	loc     *time.Location
+// TitleFetcher descobre o título de uma página; *linkmeta.Fetcher implementa.
+type TitleFetcher interface {
+	Title(ctx context.Context, url string) string
 }
 
-// New cria o Assistant. loc é o fuso usado para mostrar datas (nil = America/Sao_Paulo, ou UTC se indisponível).
-func New(st *store.Store, inv InviteCreator, log *slog.Logger, loc *time.Location) *Assistant {
-	if log == nil {
-		log = slog.Default()
+// Options configura o Assistant.
+type Options struct {
+	Store   *store.Store
+	Invites InviteCreator
+	// Titles busca o título dos links salvos. nil = não busca.
+	Titles TitleFetcher
+	Log    *slog.Logger
+	// Location é o fuso para ler e mostrar horários. nil = America/Sao_Paulo.
+	Location *time.Location
+	// DailyHour é a hora local do resumo diário; negativo desliga.
+	DailyHour int
+}
+
+// Assistant processa comandos e callbacks.
+type Assistant struct {
+	store     *store.Store
+	invites   InviteCreator
+	titles    TitleFetcher
+	log       *slog.Logger
+	now       func() time.Time
+	loc       *time.Location
+	dailyHour int
+}
+
+// New cria o Assistant.
+func New(o Options) *Assistant {
+	if o.Log == nil {
+		o.Log = slog.Default()
 	}
-	if loc == nil {
+	if o.Location == nil {
 		if l, err := time.LoadLocation("America/Sao_Paulo"); err == nil {
-			loc = l
+			o.Location = l
 		} else {
-			loc = time.UTC
+			o.Location = time.UTC
 		}
 	}
-	return &Assistant{store: st, invites: inv, log: log, now: time.Now, loc: loc}
+	return &Assistant{
+		store: o.Store, invites: o.Invites, titles: o.Titles, log: o.Log,
+		now: time.Now, loc: o.Location, dailyHour: o.DailyHour,
+	}
 }
 
 // SetClock troca o relógio (usado em testes).
@@ -78,8 +101,15 @@ func (a *Assistant) SetClock(now func() time.Time) { a.now = now }
 // Commands lista os comandos para o menu do Telegram.
 func Commands() [][2]string {
 	return [][2]string{
-		{"convite", "Gerar convite: /convite Nome [72h|3d]"},
-		{"convites", "Últimos convites gerados"},
+		{"lista", "Fila de ver/ler depois: /lista [video|leitura|assistir|podcast|#tag]"},
+		{"sorteia", "Sorteia algo da fila"},
+		{"feito", "Marca item como visto: /feito 12"},
+		{"lembrar", "Lembrete: /lembrar amanhã 9h pagar o buffet"},
+		{"lembretes", "Próximos lembretes"},
+		{"nota", "Nota rápida: /nota texto"},
+		{"notas", "Últimas notas ou busca: /notas termo"},
+		{"convite", "Convite do Amavio: /convite Nome [72h|3d]"},
+		{"convites", "Últimos convites do Amavio"},
 		{"ajuda", "O que o Dudu sabe fazer"},
 	}
 }
@@ -93,14 +123,41 @@ func (a *Assistant) HandleCommand(ctx context.Context, cmd, args string) Reply {
 		return a.requestInvite(ctx, args)
 	case "convites":
 		return a.listInvites(ctx)
+	case "lista":
+		return a.listItems(ctx, args)
+	case "sorteia":
+		return a.randomItem(ctx, args, 0)
+	case "feito":
+		return a.itemDone(ctx, args)
+	case "apagar":
+		return a.deleteItem(ctx, args)
+	case "salvar":
+		return a.HandleText(ctx, args, nil)
+	case "nota":
+		return a.addNote(ctx, args)
+	case "notas":
+		return a.listNotes(ctx, args)
+	case "apagarnota":
+		return a.deleteNote(ctx, args)
+	case "lembrar":
+		return a.addReminder(ctx, args)
+	case "lembretes":
+		return a.listReminders(ctx)
+	case "cancelar":
+		return a.cancelReminder(ctx, args)
 	default:
 		return Reply{Text: "Não conheço esse comando. Mande /ajuda para ver o que eu sei fazer."}
 	}
 }
 
-// HandleText trata uma mensagem que não é comando.
-func (a *Assistant) HandleText(_ context.Context, _ string) Reply {
-	return Reply{Text: "Por enquanto eu só entendo comandos. Mande /ajuda para ver a lista."}
+// HandleText trata uma mensagem que não é comando: com link, salva na fila; sem link, vira nota.
+// links são URLs que o Telegram marcou na mensagem (inclusive links escondidos em texto).
+func (a *Assistant) HandleText(ctx context.Context, text string, links []string) Reply {
+	urls := extractURLs(text, links)
+	if len(urls) > 0 {
+		return a.saveLinks(ctx, text, urls)
+	}
+	return a.addNote(ctx, text)
 }
 
 // HandleCallback trata o toque num botão inline.
@@ -110,21 +167,44 @@ func (a *Assistant) HandleCallback(ctx context.Context, data string) Reply {
 		return a.confirmInvite(ctx, strings.TrimPrefix(data, cbInviteConfirm))
 	case strings.HasPrefix(data, cbInviteCancel):
 		return a.cancelInvite(ctx, strings.TrimPrefix(data, cbInviteCancel))
+	case strings.HasPrefix(data, "item:"):
+		return a.itemCallback(ctx, strings.TrimPrefix(data, "item:"))
+	case strings.HasPrefix(data, "note:"):
+		return a.noteCallback(ctx, strings.TrimPrefix(data, "note:"))
+	case strings.HasPrefix(data, "rem:"):
+		return a.reminderCallback(ctx, strings.TrimPrefix(data, "rem:"))
 	default:
 		return Reply{Toast: "Botão desconhecido."}
 	}
 }
 
 func (a *Assistant) help() Reply {
-	return Reply{Text: strings.Join([]string{
-		"Oi, eu sou o Dudu! Por enquanto sei fazer isto:",
+	lines := []string{
+		"Oi, eu sou o Dudu! Sei fazer isto:",
 		"",
-		"/convite Nome: gera um link de cadastro no app de casamentos, válido por 7 dias.",
-		"/convite Nome 72h ou /convite Nome 3d: mesma coisa, com outra validade (de 1 h a 30 dias).",
-		"/convites: mostra os últimos convites gerados.",
+		"📌 Ver/ler depois",
+		"Mande ou encaminhe um link e eu guardo, com título e tipo (vídeo, leitura, assistir, podcast). Use #tags na mensagem para organizar.",
+		"/lista: o que falta ver. Filtre com /lista video ou /lista #viagem",
+		"/sorteia: escolho algo da fila para você",
+		"/feito 12 e /apagar 12: tiram o item 12 da fila",
 		"",
-		"Antes de gerar, eu sempre peço confirmação com um botão.",
-	}, "\n")}
+		"⏰ Lembretes",
+		"/lembrar amanhã 9h pagar o buffet",
+		"/lembrar em 30min tirar o bolo · /lembrar sexta 18h ... · /lembrar 20/12 14h ...",
+		"/lembretes: próximos lembretes · /cancelar 3: cancela o lembrete 3",
+		"",
+		"📝 Notas",
+		"Qualquer texto sem link que você me mandar vira nota.",
+		"/notas: últimas notas · /notas termo: busca · /apagarnota 5",
+		"",
+		"💌 Amavio",
+		"/convite Nome: link de cadastro válido por 7 dias (ou /convite Nome 72h, /convite Nome 3d)",
+		"/convites: últimos convites gerados",
+	}
+	if a.dailyHour >= 0 {
+		lines = append(lines, "", fmt.Sprintf("☀️ Todo dia às %dh eu mando um resumo com os lembretes do dia e uma sugestão da fila.", a.dailyHour))
+	}
+	return Reply{Text: strings.Join(lines, "\n")}
 }
 
 var validityRe = regexp.MustCompile(`^(\d{1,4})\s*([hd])$`)
@@ -244,10 +324,10 @@ func (a *Assistant) inviteFailure(ctx context.Context, id int64, p store.Pending
 	switch {
 	case errors.Is(err, invites.ErrUnauthorized):
 		a.setStatus(ctx, id, "failed")
-		return Reply{Toast: "Falhou.", Text: "O app de casamentos recusou o token do Dudu (401). Confira se INVITE_API_TOKEN é igual nos dois serviços."}
+		return Reply{Toast: "Falhou.", Text: "O Amavio recusou o token do Dudu (401). Confira se INVITE_API_TOKEN é igual nos dois serviços."}
 	case errors.Is(err, invites.ErrBadRequest):
 		a.setStatus(ctx, id, "failed")
-		msg := "O app de casamentos recusou o pedido (400)."
+		msg := "O Amavio recusou o pedido (400)."
 		var apiErr *invites.APIError
 		if errors.As(err, &apiErr) && apiErr.Message != "" {
 			msg += " Motivo: " + apiErr.Message
@@ -258,7 +338,7 @@ func (a *Assistant) inviteFailure(ctx context.Context, id int64, p store.Pending
 		a.setStatus(ctx, id, "pending")
 		return Reply{
 			Toast:   "Falhou.",
-			Text:    fmt.Sprintf("Não consegui gerar o convite para %s agora: o app de casamentos não respondeu direito. Pode tentar de novo.", p.Note),
+			Text:    fmt.Sprintf("Não consegui gerar o convite para %s agora: o Amavio não respondeu direito. Pode tentar de novo.", p.Note),
 			Buttons: [][]Button{retry},
 		}
 	}

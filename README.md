@@ -1,39 +1,65 @@
 # Dudu
 
-Assistente pessoal no Telegram, feito em Go. Por enquanto ele faz uma coisa: gera convites de cadastro para o app de casamentos, com confirmação por botão.
+Assistente pessoal no Telegram, feito em Go. Guarda links para ver ou ler depois, manda lembretes, anota coisas soltas, faz um resumo toda manhã e gera convites de cadastro para o Amavio.
 
 - Fala com o Telegram por **long polling**: não precisa de domínio, porta aberta nem certificado.
 - Responde **só ao seu user id** do Telegram, e só em chat privado. Qualquer outra pessoa é ignorada e registrada no log.
-- Guarda o estado num arquivo **SQLite** (`modernc.org/sqlite`, sem CGO).
+- Guarda tudo num arquivo **SQLite** (`modernc.org/sqlite`, sem CGO).
+- **Sem IA e sem custo extra:** títulos vêm do `<title>`/`og:title` da página, e as datas são lidas por regras em português.
 
-## Comandos
+## O que ele faz
+
+### 📌 Ver/ler depois
+
+Mande ou encaminhe qualquer mensagem com link. O Dudu guarda o link, busca o título da página e adivinha o tipo pelo site: 🎬 vídeo (YouTube, Vimeo…), 📺 assistir (Netflix, Prime, Globoplay, IMDb…), 🎧 podcast (Spotify, Apple Podcasts) ou 📖 leitura (o resto). Palavras com `#` na mensagem viram tags. Links repetidos não são duplicados.
 
 | Comando | O que faz |
 | --- | --- |
-| `/convite Nome` | Pergunta "Gerar convite para Nome, válido por 7 dias?" com os botões **✅ Gerar** e **❌ Cancelar**. Ao confirmar, chama o app e devolve o link para encaminhar. |
+| `/lista` | Mostra a fila, com números. Filtre com `/lista video`, `/lista leitura`, `/lista assistir`, `/lista podcast` ou `/lista #viagem`. |
+| `/sorteia` | Escolhe algo da fila, com os botões ✅ Feito e 🎲 Outro. Aceita os mesmos filtros. |
+| `/feito 12` | Tira o item 12 da fila, como visto ou lido. |
+| `/apagar 12` | Apaga o item 12. |
+
+### ⏰ Lembretes
+
+| Comando | Quando dispara |
+| --- | --- |
+| `/lembrar em 30min tirar o bolo` | daqui a 30 minutos (também: `em 2h`, `daqui a 3 dias`, `2 horas`) |
+| `/lembrar 18h ligar pro buffet` | hoje às 18h, ou amanhã se já passou |
+| `/lembrar amanhã 9h pagar o buffet` | `hoje`, `amanhã`, `depois de amanhã` |
+| `/lembrar sexta 10h prova do terno` | próximo dia da semana (`seg`, `terça`, `na quinta às 8h`…) |
+| `/lembrar 20/12 14:30 cartório` | data, com ano opcional (`20/12/2027`) |
+
+Sem horário, vale 9h. Na hora marcada chega "⏰ texto" com os botões **+15 min**, **+1 h** e **Amanhã 9h**. Use `/lembretes` para ver os próximos e `/cancelar 3` para cancelar.
+
+### 📝 Notas
+
+Qualquer texto sem link que você mandar vira nota, com o botão 🗑 Desfazer. Também dá para usar `/nota texto`. Depois, `/notas` mostra as últimas, `/notas florista` busca e `/apagarnota 5` apaga.
+
+### ☀️ Resumo diário
+
+Todo dia às 8h (configurável) chegam os lembretes do dia, o tamanho da fila e uma sugestão sorteada da fila. Se não houver nada, ele não manda.
+
+### 💌 Convites do Amavio
+
+| Comando | O que faz |
+| --- | --- |
+| `/convite Nome` | Pergunta "Gerar convite para Nome, válido por 7 dias?" com os botões **✅ Gerar** e **❌ Cancelar**. Ao confirmar, chama o Amavio e devolve o link para encaminhar. |
 | `/convite Nome 72h` ou `/convite Nome 3d` | Mesma coisa, com outra validade (de 1 h a 30 dias). |
 | `/convites` | Lista os 10 últimos convites gerados. |
-| `/ajuda` | Mostra os comandos. |
 
-Detalhes do fluxo de convite:
+- O botão vale 15 minutos e funciona uma vez só.
+- Em erro de rede ou 5xx, aparece **🔁 Tentar de novo**. Em 401, o aviso é que o `INVITE_API_TOKEN` não bate. Em 400, aparece o motivo.
 
-- O botão vale por 15 minutos e só pode ser usado uma vez; tocar de novo não gera um segundo convite.
-- Se o app não responder (erro de rede ou 5xx), aparece **🔁 Tentar de novo**.
-- Se o app devolver 401, o Dudu avisa que o `INVITE_API_TOKEN` não bate; se devolver 400, mostra o motivo.
-
-## Como ele fala com o app de casamentos
+Por baixo, o Dudu chama:
 
 ```
 POST {INVITE_API_URL}/internal/invites
 Authorization: Bearer {INVITE_API_TOKEN}
-Content-Type: application/json
-
-{"note": "Ana e João", "expires_in_hours": 72}   # expires_in_hours é omitido para usar o padrão (168 h)
+{"note": "Ana e João", "expires_in_hours": 72}   # sem expires_in_hours = padrão de 168 h
 ```
 
-Resposta `201`: `{"id": "...", "url": "https://.../register?invite=...", "expires_at": "2026-12-17T20:53:36Z"}`.
-
-O nome vai como `note`. O Dudu não registra no log nem o nome nem o link: só o `id` e a validade.
+A resposta `201` é `{"id", "url", "expires_at"}`. O Dudu não registra no log nem o nome nem o link.
 
 ## Configuração
 
@@ -43,62 +69,60 @@ Copie `.env.example` para `.env` e preencha:
 | --- | --- | --- |
 | `TELEGRAM_BOT_TOKEN` | sim | Token do bot, dado pelo @BotFather. |
 | `TELEGRAM_ALLOWED_USER_ID` | sim | Seu user id numérico do Telegram (o @userinfobot mostra). |
-| `INVITE_API_TOKEN` | sim | O mesmo `INVITE_API_TOKEN` do serviço `api` do app de casamentos. |
-| `INVITE_API_URL` | não | Padrão `http://api:8081` (nome do serviço na rede do compose). |
-| `INVITE_API_TIMEOUT` | não | Tempo máximo de cada chamada. Padrão `10s`. |
+| `INVITE_API_TOKEN` | sim | O mesmo `INVITE_API_TOKEN` do Amavio. |
+| `INVITE_API_URL` | não | Padrão `http://api:8081`. Use o nome do serviço ou do container da API na rede do Amavio. |
+| `AMAVIO_NETWORK` | não | Rede Docker do Amavio onde o Dudu entra. Padrão `weddingspages_default`. Só o `compose.yaml` usa. |
+| `TIMEZONE` | não | Fuso dos lembretes. Padrão `America/Sao_Paulo`. |
+| `DAILY_SUMMARY_HOUR` | não | Hora do resumo diário (0 a 23). Padrão `8`; `off` desliga. |
+| `INVITE_API_TIMEOUT` | não | Tempo máximo da chamada de convite. Padrão `10s`. |
 | `DB_PATH` | não | Arquivo SQLite. Padrão `dudu.db`; no container, `/data/dudu.db`. |
 
-Se faltar alguma variável obrigatória, o Dudu não sobe e diz qual é.
+Se alguma variável estiver faltando ou errada, o Dudu não sobe e diz qual é.
 
-**Cuidado com o `INVITE_API_TOKEN`:** quem tem esse token cria convites e, portanto, contas no app. Ele deve existir só no `.env` do `api` e no do Dudu, nunca no repositório.
+**Cuidado com o `INVITE_API_TOKEN`:** quem tem esse token cria convites e, portanto, contas no Amavio. Ele deve existir só no `.env` do Amavio e no do Dudu.
 
-## Deploy na VM (Docker Compose)
+## Deploy na VM
 
-O Dudu roda como mais um container na **mesma rede do compose** do app de casamentos e chama `http://api:8081`. Assim a porta 8081 nunca sai do Docker.
+O Dudu tem um compose próprio ([`compose.yaml`](compose.yaml)) que entra na rede do Amavio como rede externa. Assim ele alcança a porta 8081 sem que ela seja publicada na VM, e sobe e cai sem mexer no Amavio.
 
-1. Clone este repositório na VM, ao lado do app de casamentos, e crie o `.env`:
-
-   ```bash
-   git clone https://github.com/eduardoluiz7/dudu.git
-   cd dudu && cp .env.example .env && chmod 600 .env && nano .env
-   ```
-
-2. No `docker-compose.yml` do app, confira o serviço `api`:
-
-   ```yaml
-   environment:
-     INVITE_API_TOKEN: ${INVITE_API_TOKEN}
-     INTERNAL_API_ADDR: 0.0.0.0:8081
-   # sem "ports" para a 8081
-   ```
-
-3. Acrescente o serviço `dudu`, como em [`deploy/compose.example.yml`](deploy/compose.example.yml), e suba:
-
-   ```bash
-   docker compose up -d --build dudu
-   docker compose logs -f dudu
-   ```
-
-4. Mande `/convite Teste 1h` para o bot e confirme. O link deve chegar em segundos.
-
-A imagem é `distroless` (cerca de 23 MB, sem shell e sem `curl`), roda como usuário sem privilégios e guarda o banco no volume `dudu-data`.
-
-### Testar o endpoint a partir da VM
-
-Como a 8081 não é publicada, um `curl` no shell da VM não chega nela, e a imagem do Dudu não tem `curl`. Use um container descartável na mesma rede (descubra o nome dela com `docker network ls`; costuma ser `<pasta-do-compose>_default`). **Isso cria um convite de verdade:**
+Primeira vez:
 
 ```bash
-docker run --rm --network <rede-do-compose> curlimages/curl -sS -X POST http://api:8081/internal/invites \
+git clone https://github.com/eduardoluiz7/dudu.git ~/dudu
+cd ~/dudu && cp .env.example .env && chmod 600 .env && nano .env
+docker network ls                      # confira o nome da rede do Amavio e ponha em AMAVIO_NETWORK
+docker compose up -d --build
+docker compose logs -f
+```
+
+No Amavio, o serviço da API precisa de `INVITE_API_TOKEN` e de `INTERNAL_API_ADDR: 0.0.0.0:8081`, sem `ports` para a 8081.
+
+Para atualizar:
+
+```bash
+cd ~/dudu && git pull && docker compose up -d --build
+```
+
+O banco fica no volume `dudu-data` e sobrevive a rebuilds. Ao atualizar, o Dudu cria sozinho as tabelas novas.
+
+A imagem é `distroless` (cerca de 23 MB, sem shell e sem `curl`) e roda sem root.
+
+### Testar o endpoint de convites a partir da VM
+
+A imagem do Dudu não tem `curl`. Use um container descartável na mesma rede. **Isso cria um convite de verdade:**
+
+```bash
+docker run --rm --network weddingspages_default curlimages/curl -sS -X POST http://api:8081/internal/invites \
   -H "Authorization: Bearer $INVITE_API_TOKEN" -H "Content-Type: application/json" \
   -d '{"note":"teste","expires_in_hours":1}'
 ```
 
 ### Backup
 
-O estado inteiro é o arquivo `/data/dudu.db` no volume. Para copiar:
+O estado inteiro é o arquivo `/data/dudu.db`:
 
 ```bash
-docker compose cp dudu:/data/dudu.db ./dudu-$(date +%F).db
+cd ~/dudu && docker compose cp dudu:/data/dudu.db ~/dudu-$(date +%F).db
 ```
 
 Um `cron` diário levando essa cópia para o Object Storage da Magalu Cloud já resolve.
@@ -111,9 +135,9 @@ Requer Go 1.26.
 go test ./...
 ```
 
-Os testes usam um servidor HTTP falso no lugar do app de casamentos, então não precisam dele nem do Telegram.
+Os testes usam servidores HTTP falsos no lugar do Amavio e das páginas, então não precisam deles nem do Telegram.
 
-Para rodar fora do Docker, contra o app rodando local, publique a porta interna só em loopback no compose do app (`127.0.0.1:8081:8081`) e aponte o Dudu para ela:
+Para rodar fora do Docker, contra o Amavio rodando local, publique a porta interna só em loopback no compose do Amavio (`127.0.0.1:8081:8081`) e aponte o Dudu para ela:
 
 ```bash
 set -a; . ./.env; set +a
@@ -127,15 +151,19 @@ Use um bot de teste no @BotFather para não disputar as mensagens com o Dudu da 
 ```
 cmd/dudu/              ponto de entrada
 internal/config/       leitura das variáveis de ambiente
-internal/invites/      cliente do endpoint de convites
-internal/store/        SQLite: pedidos pendentes e histórico de convites
-internal/assistant/    lógica dos comandos, sem depender do Telegram
-internal/telegram/     adaptador do Telegram (long polling, whitelist, botões)
-deploy/                exemplo de compose
+internal/invites/      cliente do endpoint de convites do Amavio
+internal/linkmeta/     título e tipo de links, sem IA
+internal/store/        SQLite: fila, notas, lembretes, convites
+internal/assistant/    lógica dos comandos, lembretes e resumo, sem depender do Telegram
+internal/telegram/     adaptador do Telegram (long polling, whitelist, botões, agendador)
+compose.yaml           deploy na VM, na rede do Amavio
 ```
 
 Para um comando novo: trate-o em `internal/assistant` (que devolve texto e botões) e acrescente-o em `Commands()`. O adaptador do Telegram não precisa mudar.
 
-## Próximas fases
+## Próximas ideias (todas sem custo)
 
-Do plano: salvar links para ver/ler depois (`/lista`, `/sorteia`, `/feito`), `/stats` do app e `/status` da VM; depois linguagem natural com Claude Haiku e lembretes.
+- `/stats` do Amavio: casamentos criados, publicados e RSVPs da semana. Precisa de um endpoint interno de leitura no Amavio, no mesmo modelo do de convites.
+- Avisos do Amavio: o app chama o Dudu quando um casal publica o site ou paga.
+- `/status` da VM: disco, memória e containers, com alerta quando o disco passar de 85%.
+- Lembretes recorrentes, como "toda segunda 9h".

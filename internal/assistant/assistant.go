@@ -1,0 +1,315 @@
+// Package assistant tem a lógica dos comandos do Dudu, sem depender do Telegram.
+// O adaptador em internal/telegram traduz updates em chamadas daqui e Replies em mensagens.
+package assistant
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/eduardoluiz7/dudu/internal/invites"
+	"github.com/eduardoluiz7/dudu/internal/store"
+)
+
+// PendingTTL é por quanto tempo o botão de confirmação de um convite vale.
+const PendingTTL = 15 * time.Minute
+
+// maxNoteLen limita o nome do convidado.
+const maxNoteLen = 100
+
+// Prefixos dos callbacks dos botões inline.
+const (
+	cbInviteConfirm = "inv:ok:"
+	cbInviteCancel  = "inv:no:"
+)
+
+// Button é um botão inline.
+type Button struct {
+	Text string
+	Data string
+}
+
+// Reply é o que o bot deve mostrar.
+type Reply struct {
+	Text    string
+	Buttons [][]Button
+	// Toast é o aviso curto mostrado ao tocar num botão (só em callbacks).
+	Toast string
+}
+
+// InviteCreator cria convites; *invites.Client implementa.
+type InviteCreator interface {
+	Create(ctx context.Context, note string, hours int) (invites.Invite, error)
+}
+
+// Assistant processa comandos e callbacks.
+type Assistant struct {
+	store   *store.Store
+	invites InviteCreator
+	log     *slog.Logger
+	now     func() time.Time
+	loc     *time.Location
+}
+
+// New cria o Assistant. loc é o fuso usado para mostrar datas (nil = America/Sao_Paulo, ou UTC se indisponível).
+func New(st *store.Store, inv InviteCreator, log *slog.Logger, loc *time.Location) *Assistant {
+	if log == nil {
+		log = slog.Default()
+	}
+	if loc == nil {
+		if l, err := time.LoadLocation("America/Sao_Paulo"); err == nil {
+			loc = l
+		} else {
+			loc = time.UTC
+		}
+	}
+	return &Assistant{store: st, invites: inv, log: log, now: time.Now, loc: loc}
+}
+
+// SetClock troca o relógio (usado em testes).
+func (a *Assistant) SetClock(now func() time.Time) { a.now = now }
+
+// Commands lista os comandos para o menu do Telegram.
+func Commands() [][2]string {
+	return [][2]string{
+		{"convite", "Gerar convite: /convite Nome [72h|3d]"},
+		{"convites", "Últimos convites gerados"},
+		{"ajuda", "O que o Dudu sabe fazer"},
+	}
+}
+
+// HandleCommand trata um comando de texto. cmd vem sem a barra e sem @bot; args é o resto da mensagem.
+func (a *Assistant) HandleCommand(ctx context.Context, cmd, args string) Reply {
+	switch strings.ToLower(cmd) {
+	case "start", "ajuda", "help":
+		return a.help()
+	case "convite":
+		return a.requestInvite(ctx, args)
+	case "convites":
+		return a.listInvites(ctx)
+	default:
+		return Reply{Text: "Não conheço esse comando. Mande /ajuda para ver o que eu sei fazer."}
+	}
+}
+
+// HandleText trata uma mensagem que não é comando.
+func (a *Assistant) HandleText(_ context.Context, _ string) Reply {
+	return Reply{Text: "Por enquanto eu só entendo comandos. Mande /ajuda para ver a lista."}
+}
+
+// HandleCallback trata o toque num botão inline.
+func (a *Assistant) HandleCallback(ctx context.Context, data string) Reply {
+	switch {
+	case strings.HasPrefix(data, cbInviteConfirm):
+		return a.confirmInvite(ctx, strings.TrimPrefix(data, cbInviteConfirm))
+	case strings.HasPrefix(data, cbInviteCancel):
+		return a.cancelInvite(ctx, strings.TrimPrefix(data, cbInviteCancel))
+	default:
+		return Reply{Toast: "Botão desconhecido."}
+	}
+}
+
+func (a *Assistant) help() Reply {
+	return Reply{Text: strings.Join([]string{
+		"Oi, eu sou o Dudu! Por enquanto sei fazer isto:",
+		"",
+		"/convite Nome: gera um link de cadastro no app de casamentos, válido por 7 dias.",
+		"/convite Nome 72h ou /convite Nome 3d: mesma coisa, com outra validade (de 1 h a 30 dias).",
+		"/convites: mostra os últimos convites gerados.",
+		"",
+		"Antes de gerar, eu sempre peço confirmação com um botão.",
+	}, "\n")}
+}
+
+var validityRe = regexp.MustCompile(`^(\d{1,4})\s*([hd])$`)
+
+// parseInviteArgs separa o nome e a validade opcional no fim ("Maria Souza 3d").
+func parseInviteArgs(args string) (note string, hours int, err error) {
+	fields := strings.Fields(args)
+	if len(fields) == 0 {
+		return "", 0, errors.New("Diga para quem é o convite, por exemplo: /convite Maria Souza")
+	}
+	if m := validityRe.FindStringSubmatch(strings.ToLower(fields[len(fields)-1])); m != nil && len(fields) > 1 {
+		n, _ := strconv.Atoi(m[1])
+		if m[2] == "d" {
+			n *= 24
+		}
+		if n < invites.MinHours || n > invites.MaxHours {
+			return "", 0, fmt.Errorf("A validade precisa ficar entre %d h e %d h (30 dias).", invites.MinHours, invites.MaxHours)
+		}
+		hours = n
+		fields = fields[:len(fields)-1]
+	}
+	note = strings.Join(fields, " ")
+	if utf8.RuneCountInString(note) > maxNoteLen {
+		return "", 0, fmt.Errorf("O nome está grande demais (máximo de %d caracteres).", maxNoteLen)
+	}
+	return note, hours, nil
+}
+
+func formatHours(h int) string {
+	if h == 0 {
+		h = invites.DefaultHours
+	}
+	if h%24 == 0 {
+		d := h / 24
+		if d == 1 {
+			return "1 dia"
+		}
+		return fmt.Sprintf("%d dias", d)
+	}
+	if h == 1 {
+		return "1 hora"
+	}
+	return fmt.Sprintf("%d horas", h)
+}
+
+func (a *Assistant) requestInvite(ctx context.Context, args string) Reply {
+	note, hours, err := parseInviteArgs(args)
+	if err != nil {
+		return Reply{Text: err.Error()}
+	}
+	id, err := a.store.CreatePending(ctx, note, hours)
+	if err != nil {
+		a.log.Error("salvando pedido de convite", "err", err)
+		return Reply{Text: "Não consegui registrar o pedido. Tente de novo em instantes."}
+	}
+	sid := strconv.FormatInt(id, 10)
+	return Reply{
+		Text: fmt.Sprintf("Gerar convite para %s, válido por %s?", note, formatHours(hours)),
+		Buttons: [][]Button{{
+			{Text: "✅ Gerar", Data: cbInviteConfirm + sid},
+			{Text: "❌ Cancelar", Data: cbInviteCancel + sid},
+		}},
+	}
+}
+
+func (a *Assistant) confirmInvite(ctx context.Context, rawID string) Reply {
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil {
+		return Reply{Toast: "Pedido inválido."}
+	}
+
+	p, claimed, err := a.store.ClaimPending(ctx, id, "confirmed")
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return Reply{Toast: "Não achei esse pedido.", Text: "Esse pedido de convite não existe mais."}
+	case err != nil:
+		a.log.Error("confirmando pedido de convite", "id", id, "err", err)
+		return Reply{Toast: "Erro ao ler o pedido. Tente de novo."}
+	case !claimed:
+		return Reply{Toast: "Esse pedido já foi usado."}
+	}
+
+	if a.now().Sub(p.CreatedAt) > PendingTTL {
+		a.setStatus(ctx, id, "expired")
+		return Reply{
+			Toast: "Pedido expirado.",
+			Text:  fmt.Sprintf("O pedido de convite para %s expirou. Mande /convite de novo.", p.Note),
+		}
+	}
+
+	inv, err := a.invites.Create(ctx, p.Note, p.Hours)
+	if err != nil {
+		a.log.Error("criando convite", "pending_id", id, "err", err)
+		return a.inviteFailure(ctx, id, p, err)
+	}
+
+	if err := a.store.SaveInvite(ctx, store.Invite{
+		ID: inv.ID, Note: p.Note, URL: inv.URL, ExpiresAt: inv.ExpiresAt,
+	}); err != nil {
+		// O convite existe; só o histórico local falhou. Mostra o link mesmo assim.
+		a.log.Error("salvando convite no histórico", "invite_id", inv.ID, "err", err)
+	}
+	a.log.Info("convite gerado", "invite_id", inv.ID, "expires_at", inv.ExpiresAt)
+
+	return Reply{
+		Toast: "Convite gerado!",
+		Text: fmt.Sprintf("Convite para %s, válido até %s:\n\n%s\n\nÉ só encaminhar o link.",
+			p.Note, a.formatTime(inv.ExpiresAt), inv.URL),
+	}
+}
+
+func (a *Assistant) inviteFailure(ctx context.Context, id int64, p store.PendingInvite, err error) Reply {
+	retry := []Button{
+		{Text: "🔁 Tentar de novo", Data: cbInviteConfirm + strconv.FormatInt(id, 10)},
+		{Text: "❌ Cancelar", Data: cbInviteCancel + strconv.FormatInt(id, 10)},
+	}
+	switch {
+	case errors.Is(err, invites.ErrUnauthorized):
+		a.setStatus(ctx, id, "failed")
+		return Reply{Toast: "Falhou.", Text: "O app de casamentos recusou o token do Dudu (401). Confira se INVITE_API_TOKEN é igual nos dois serviços."}
+	case errors.Is(err, invites.ErrBadRequest):
+		a.setStatus(ctx, id, "failed")
+		msg := "O app de casamentos recusou o pedido (400)."
+		var apiErr *invites.APIError
+		if errors.As(err, &apiErr) && apiErr.Message != "" {
+			msg += " Motivo: " + apiErr.Message
+		}
+		return Reply{Toast: "Falhou.", Text: msg}
+	default:
+		// Erro de rede ou 5xx: devolve o pedido para 'pending' e oferece tentar de novo.
+		a.setStatus(ctx, id, "pending")
+		return Reply{
+			Toast:   "Falhou.",
+			Text:    fmt.Sprintf("Não consegui gerar o convite para %s agora: o app de casamentos não respondeu direito. Pode tentar de novo.", p.Note),
+			Buttons: [][]Button{retry},
+		}
+	}
+}
+
+func (a *Assistant) setStatus(ctx context.Context, id int64, status string) {
+	if err := a.store.SetPendingStatus(ctx, id, status); err != nil {
+		a.log.Error("atualizando pedido de convite", "id", id, "status", status, "err", err)
+	}
+}
+
+func (a *Assistant) cancelInvite(ctx context.Context, rawID string) Reply {
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil {
+		return Reply{Toast: "Pedido inválido."}
+	}
+	p, claimed, err := a.store.ClaimPending(ctx, id, "cancelled")
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return Reply{Toast: "Não achei esse pedido."}
+	case err != nil:
+		a.log.Error("cancelando pedido de convite", "id", id, "err", err)
+		return Reply{Toast: "Erro ao cancelar. Tente de novo."}
+	case !claimed:
+		return Reply{Toast: "Esse pedido já foi usado."}
+	}
+	return Reply{Toast: "Cancelado.", Text: fmt.Sprintf("Convite para %s cancelado.", p.Note)}
+}
+
+func (a *Assistant) listInvites(ctx context.Context) Reply {
+	list, err := a.store.RecentInvites(ctx, 10)
+	if err != nil {
+		a.log.Error("listando convites", "err", err)
+		return Reply{Text: "Não consegui ler o histórico de convites."}
+	}
+	if len(list) == 0 {
+		return Reply{Text: "Nenhum convite gerado ainda. Use /convite Nome."}
+	}
+	var b strings.Builder
+	b.WriteString("Últimos convites:\n")
+	now := a.now()
+	for _, inv := range list {
+		status := "vale até " + a.formatTime(inv.ExpiresAt)
+		if now.After(inv.ExpiresAt) {
+			status = "expirado"
+		}
+		fmt.Fprintf(&b, "\n• %s (%s), %s", inv.Note, a.formatTime(inv.CreatedAt), status)
+	}
+	return Reply{Text: b.String()}
+}
+
+func (a *Assistant) formatTime(t time.Time) string {
+	return t.In(a.loc).Format("02/01 15:04")
+}

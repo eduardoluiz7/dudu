@@ -1,0 +1,22 @@
+# Trecho para colar no docker-compose.yml do app de casamentos, na VM.
+# O Dudu entra na mesma rede do serviço "api" e chama http://api:8081.
+# A porta 8081 NÃO deve ser publicada na VM (sem "ports:" para ela no serviço api).
+
+services:
+  dudu:
+    build: ../dudu            # caminho do clone deste repositório na VM
+    # image: ghcr.io/eduardoluiz7/dudu:latest   # alternativa, se publicar a imagem
+    restart: unless-stopped
+    env_file: ../dudu/.env
+    environment:
+      INVITE_API_URL: http://api:8081
+    volumes:
+      - dudu-data:/data
+    depends_on:
+      - api
+    # Mesma rede do serviço api. Se o compose do app usa a rede padrão, não precisa
+    # declarar nada; se usa uma rede nomeada, repita aqui:
+    # networks: [default]
+
+volumes:
+  dudu-data:

@@ -59,6 +59,36 @@ var migrations = []string{
 		created_at INTEGER NOT NULL
 	);
 	CREATE INDEX invites_created_at ON invites(created_at);`,
+
+	// 2: fila de ver/ler depois, notas, lembretes e chave-valor.
+	`CREATE TABLE items (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		url        TEXT    NOT NULL,
+		title      TEXT    NOT NULL DEFAULT '',
+		kind       TEXT    NOT NULL DEFAULT 'leitura', -- leitura | video | assistir | podcast
+		tags       TEXT    NOT NULL DEFAULT '',        -- " tag1 tag2 " (com espaços nas pontas, para LIKE)
+		done       INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL,
+		done_at    INTEGER
+	);
+	CREATE INDEX items_done ON items(done, created_at);
+	CREATE TABLE notes (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		text       TEXT    NOT NULL,
+		created_at INTEGER NOT NULL
+	);
+	CREATE TABLE reminders (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		text       TEXT    NOT NULL,
+		due_at     INTEGER NOT NULL,
+		status     TEXT    NOT NULL DEFAULT 'pending', -- pending | sent | cancelled
+		created_at INTEGER NOT NULL
+	);
+	CREATE INDEX reminders_due ON reminders(status, due_at);
+	CREATE TABLE kv (
+		key   TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	);`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

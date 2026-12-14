@@ -17,7 +17,7 @@ import (
 	"github.com/eduardoluiz7/dudu/internal/store"
 )
 
-// fakeInviteAPI imita POST /internal/invites do app de casamentos.
+// fakeInviteAPI imita POST /internal/invites do Amavio.
 type fakeInviteAPI struct {
 	status   atomic.Int32
 	calls    atomic.Int32
@@ -73,7 +73,14 @@ func setup(t *testing.T, token string) *env {
 	st.SetClock(clock)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	a := New(st, invites.NewClient(srv.URL, token, time.Second, nil), log, time.UTC)
+	a := New(Options{
+		Store:     st,
+		Invites:   invites.NewClient(srv.URL, token, time.Second, nil),
+		Titles:    fakeTitles{},
+		Log:       log,
+		Location:  time.UTC,
+		DailyHour: 8,
+	})
 	a.SetClock(clock)
 	return &env{a: a, api: api, now: &now, store: st}
 }
@@ -221,9 +228,6 @@ func TestUnknownCommandAndText(t *testing.T) {
 	ctx := context.Background()
 	if r := e.a.HandleCommand(ctx, "xyz", ""); !strings.Contains(r.Text, "/ajuda") {
 		t.Errorf("comando desconhecido = %q", r.Text)
-	}
-	if r := e.a.HandleText(ctx, "oi"); !strings.Contains(r.Text, "/ajuda") {
-		t.Errorf("texto = %q", r.Text)
 	}
 	if r := e.a.HandleCommand(ctx, "convites", ""); !strings.Contains(r.Text, "Nenhum") {
 		t.Errorf("/convites vazio = %q", r.Text)

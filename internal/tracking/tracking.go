@@ -18,8 +18,9 @@ import (
 	"time"
 )
 
-// Attribution é a linha exigida pelo plano gratuito do PacoteVício.
-const Attribution = "Rastreio via PacoteVício: https://pacotevicio.dev"
+// Attribution é o link exigido pelo plano gratuito do PacoteVício ("um link para o PacoteVício
+// abaixo do rastreamento"). Fica curto, e as mensagens de rastreio vão sem prévia de link.
+const Attribution = "via pacotevicio.dev"
 
 // DefaultBaseURL é a URL da API.
 const DefaultBaseURL = "https://api.pacotevicio.dev"

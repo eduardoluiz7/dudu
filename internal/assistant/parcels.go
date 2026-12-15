@@ -78,7 +78,7 @@ func (a *Assistant) addParcel(ctx context.Context, args string) Reply {
 	var b strings.Builder
 	if p.Status == "delivered" {
 		fmt.Fprintf(&b, "✅ %s já foi entregue.\n%s", parcelLabel(p), a.parcelStatusLine(p))
-		return Reply{Text: b.String() + "\n\n" + tracking.Attribution}
+		return Reply{Text: b.String() + "\n\n" + tracking.Attribution, NoPreview: true}
 	}
 	fmt.Fprintf(&b, "📦 Rastreando #%d: %s", id, parcelLabel(p))
 	if p.Carrier != "" {
@@ -91,7 +91,7 @@ func (a *Assistant) addParcel(ctx context.Context, args string) Reply {
 		fmt.Fprintf(&b, "%s\n\nAviso a cada movimentação nova. Confiro a cada %s, menos de madrugada.", a.parcelStatusLine(p), formatEvery(a.trackEvery))
 	}
 	b.WriteString("\n\n" + tracking.Attribution)
-	return Reply{Text: b.String(), Buttons: parcelButtons(id)}
+	return Reply{Text: b.String(), Buttons: parcelButtons(id), NoPreview: true}
 }
 
 // applyShipment copia o estado da consulta para a encomenda.
@@ -163,8 +163,8 @@ func (a *Assistant) listParcels(ctx context.Context) Reply {
 		}
 		fmt.Fprintf(&b, "\n%s\n", a.parcelStatusLine(p))
 	}
-	b.WriteString("\n/desrastrear N para parar\n" + tracking.Attribution)
-	return Reply{Text: b.String()}
+	b.WriteString("\n/desrastrear N para parar\n\n" + tracking.Attribution)
+	return Reply{Text: b.String(), NoPreview: true}
 }
 
 func (a *Assistant) stopParcel(ctx context.Context, args string) Reply {
@@ -283,7 +283,7 @@ func (a *Assistant) checkParcel(ctx context.Context, p store.Parcel, now time.Ti
 		b.WriteString(eventText(e))
 	}
 	b.WriteString("\n\n" + tracking.Attribution)
-	n := Notification{Text: b.String()}
+	n := Notification{Text: b.String(), NoPreview: true}
 	if p.Status != "delivered" {
 		n.Buttons = parcelButtons(p.ID)
 	}

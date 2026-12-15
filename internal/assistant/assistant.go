@@ -41,6 +41,8 @@ type Reply struct {
 	Buttons [][]Button
 	// Toast é o aviso curto mostrado ao tocar num botão (só em callbacks).
 	Toast string
+	// NoPreview desliga a prévia dos links da mensagem.
+	NoPreview bool
 }
 
 // InviteCreator cria convites; *invites.Client implementa.

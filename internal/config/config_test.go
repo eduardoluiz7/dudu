@@ -60,3 +60,27 @@ func TestLoadTimezoneAndDaily(t *testing.T) {
 		t.Fatalf("erros: %v", err)
 	}
 }
+
+func TestLoadChecks(t *testing.T) {
+	base := map[string]string{
+		"TELEGRAM_BOT_TOKEN":       "123:abc",
+		"TELEGRAM_ALLOWED_USER_ID": "42",
+		"INVITE_API_TOKEN":         "segredo",
+	}
+	cfg, err := Load(env(base))
+	if err != nil || cfg.PriceCheckEvery != 6*time.Hour || cfg.TrackingCheckEvery != 4*time.Hour || cfg.PacoteVicioAPIKey != "" {
+		t.Fatalf("padrões: %+v %v", cfg, err)
+	}
+	base["PACOTEVICIO_API_KEY"] = "pv_123"
+	base["PRICE_CHECK_INTERVAL"] = "12h"
+	base["TRACKING_CHECK_INTERVAL"] = "3h"
+	if cfg, err = Load(env(base)); err != nil || cfg.PriceCheckEvery != 12*time.Hour || cfg.TrackingCheckEvery != 3*time.Hour || cfg.PacoteVicioAPIKey != "pv_123" {
+		t.Fatalf("valores: %+v %v", cfg, err)
+	}
+	base["PRICE_CHECK_INTERVAL"] = "5m"
+	base["TRACKING_CHECK_INTERVAL"] = "x"
+	_, err = Load(env(base))
+	if err == nil || !strings.Contains(err.Error(), "PRICE_CHECK_INTERVAL") || !strings.Contains(err.Error(), "TRACKING_CHECK_INTERVAL") {
+		t.Fatalf("erros: %v", err)
+	}
+}

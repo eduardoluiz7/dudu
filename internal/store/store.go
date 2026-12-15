@@ -89,6 +89,38 @@ var migrations = []string{
 		key   TEXT PRIMARY KEY,
 		value TEXT NOT NULL
 	);`,
+
+	// 3: alertas de preço e encomendas rastreadas.
+	`CREATE TABLE price_watches (
+		id              INTEGER PRIMARY KEY AUTOINCREMENT,
+		url             TEXT    NOT NULL,
+		title           TEXT    NOT NULL DEFAULT '',
+		target_cents    INTEGER NOT NULL DEFAULT 0, -- 0 = avisa em qualquer queda
+		initial_cents   INTEGER NOT NULL,
+		last_cents      INTEGER NOT NULL,
+		lowest_cents    INTEGER NOT NULL,
+		alerted_cents   INTEGER NOT NULL DEFAULT 0, -- último preço avisado abaixo do alvo
+		status          TEXT    NOT NULL DEFAULT 'active', -- active | stopped
+		fail_count      INTEGER NOT NULL DEFAULT 0,
+		next_check_at   INTEGER NOT NULL,
+		last_checked_at INTEGER NOT NULL,
+		created_at      INTEGER NOT NULL
+	);
+	CREATE INDEX price_watches_due ON price_watches(status, next_check_at);
+	CREATE TABLE parcels (
+		id              INTEGER PRIMARY KEY AUTOINCREMENT,
+		code            TEXT    NOT NULL,
+		label           TEXT    NOT NULL DEFAULT '',
+		carrier         TEXT    NOT NULL DEFAULT '',
+		last_event_key  TEXT    NOT NULL DEFAULT '',
+		last_event      TEXT    NOT NULL DEFAULT '',
+		last_event_at   INTEGER NOT NULL DEFAULT 0,
+		status          TEXT    NOT NULL DEFAULT 'active', -- active | delivered | stopped
+		fail_count      INTEGER NOT NULL DEFAULT 0,
+		next_check_at   INTEGER NOT NULL,
+		created_at      INTEGER NOT NULL
+	);
+	CREATE INDEX parcels_due ON parcels(status, next_check_at);`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

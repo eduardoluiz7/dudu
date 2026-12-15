@@ -183,7 +183,7 @@ func TestParcels(t *testing.T) {
 
 	ft.ships["QB123456789BR"] = tracking.Shipment{Carrier: "correios", Events: []tracking.Event{ev(10, "Objeto postado")}}
 	r := e.a.HandleCommand(ctx, "rastrear", "qb123456789br fone novo")
-	if !strings.Contains(r.Text, "Rastreando #1: fone novo (QB123456789BR) (Correios)") || !strings.Contains(r.Text, "Objeto postado") || !strings.Contains(r.Text, "pacotevicio.dev") {
+	if !strings.Contains(r.Text, "Rastreando #1: fone novo (QB123456789BR) (Correios)") || !strings.Contains(r.Text, "Objeto postado") || !strings.Contains(r.Text, "via pacotevicio.dev") || !r.NoPreview {
 		t.Fatalf("rastrear = %q", r.Text)
 	}
 	if r := e.a.HandleCommand(ctx, "rastrear", "QB123456789BR"); !strings.Contains(r.Text, "Já estou rastreando") {

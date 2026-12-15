@@ -63,7 +63,8 @@ Todo dia às 8h (configurável) chegam os lembretes do dia, o tamanho da fila e 
 | `/desrastrear 2` | Para de rastrear a encomenda 2. |
 
 - Usa a API do [PacoteVício](https://pacotevicio.dev), que detecta a transportadora pelo código: Correios, AliExpress/Cainiao, Shopee, Jadlog, J&T Express, Total Express e Anjun. Loggi não está coberta.
-- O plano grátis dá **1.000 consultas por mês** e pede um link para o PacoteVício junto do rastreio; por isso as mensagens terminam com "Rastreio via PacoteVício".
+- Para a chave funcionar no plano Básico (grátis), o painel exige **telefone verificado** e o plano ativo. A chave tem o formato `pv1_…`. Se algo estiver errado, o Dudu mostra o motivo que a API devolveu.
+- O plano grátis dá **1.000 consultas por mês** e pede um link para o PacoteVício abaixo do rastreio; por isso as mensagens terminam com um discreto "via pacotevicio.dev", sem prévia do link.
 - Com a consulta a cada 4 h, só entre 7h e 23h, cada encomenda gasta cerca de 120 consultas por mês: dá para acompanhar umas 7 ao mesmo tempo sem sair do grátis. Ao ser entregue, a encomenda para de ser consultada; depois de 90 dias sem entrega, o Dudu desiste e avisa.
 - Código ainda sem informação (recém-postado) fica guardado e o Dudu avisa na primeira movimentação.
 - Se a cota do mês acabar ou a chave for recusada, chega um aviso (no máximo um por dia).

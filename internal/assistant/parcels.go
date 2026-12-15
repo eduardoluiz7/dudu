@@ -54,8 +54,9 @@ func (a *Assistant) addParcel(ctx context.Context, args string) Reply {
 	cancel()
 	var note string
 	switch {
-	case errors.Is(err, tracking.ErrUnauthorized):
-		return Reply{Text: "A API de rastreio recusou a chave. Confira a PACOTEVICIO_API_KEY no .env do Dudu."}
+	case errors.Is(err, tracking.ErrUnauthorized), errors.Is(err, tracking.ErrAccess), errors.Is(err, tracking.ErrInvalidCode):
+		a.log.Warn("rastreando", "err", err)
+		return Reply{Text: trackingErrorText(err)}
 	case errors.Is(err, tracking.ErrNotFound):
 		note = "Ainda não há informações desse código (às vezes leva um ou dois dias depois da postagem). Aviso na primeira movimentação."
 	case errors.Is(err, tracking.ErrQuota):
@@ -77,7 +78,7 @@ func (a *Assistant) addParcel(ctx context.Context, args string) Reply {
 	var b strings.Builder
 	if p.Status == "delivered" {
 		fmt.Fprintf(&b, "✅ %s já foi entregue.\n%s", parcelLabel(p), a.parcelStatusLine(p))
-		return Reply{Text: b.String() + "\n\n" + tracking.Attribution}
+		return Reply{Text: b.String() + "\n\n" + tracking.Attribution, NoPreview: true}
 	}
 	fmt.Fprintf(&b, "📦 Rastreando #%d: %s", id, parcelLabel(p))
 	if p.Carrier != "" {
@@ -90,7 +91,7 @@ func (a *Assistant) addParcel(ctx context.Context, args string) Reply {
 		fmt.Fprintf(&b, "%s\n\nAviso a cada movimentação nova. Confiro a cada %s, menos de madrugada.", a.parcelStatusLine(p), formatEvery(a.trackEvery))
 	}
 	b.WriteString("\n\n" + tracking.Attribution)
-	return Reply{Text: b.String(), Buttons: parcelButtons(id)}
+	return Reply{Text: b.String(), Buttons: parcelButtons(id), NoPreview: true}
 }
 
 // applyShipment copia o estado da consulta para a encomenda.
@@ -162,8 +163,8 @@ func (a *Assistant) listParcels(ctx context.Context) Reply {
 		}
 		fmt.Fprintf(&b, "\n%s\n", a.parcelStatusLine(p))
 	}
-	b.WriteString("\n/desrastrear N para parar\n" + tracking.Attribution)
-	return Reply{Text: b.String()}
+	b.WriteString("\n/desrastrear N para parar\n\n" + tracking.Attribution)
+	return Reply{Text: b.String(), NoPreview: true}
 }
 
 func (a *Assistant) stopParcel(ctx context.Context, args string) Reply {
@@ -240,10 +241,15 @@ func (a *Assistant) checkParcel(ctx context.Context, p store.Parcel, now time.Ti
 		p.NextCheckAt = now.Add(12 * time.Hour)
 		save()
 		return a.onceADay(ctx, "tracking_quota", "⚠️ A cota grátis da API de rastreio acabou. Vou tentando de 12 em 12 horas até ela renovar.")
-	case errors.Is(err, tracking.ErrUnauthorized):
+	case errors.Is(err, tracking.ErrUnauthorized), errors.Is(err, tracking.ErrAccess):
+		a.log.Warn("rastreando", "id", p.ID, "err", err)
 		p.NextCheckAt = now.Add(12 * time.Hour)
 		save()
-		return a.onceADay(ctx, "tracking_auth", "⚠️ A API de rastreio recusou a chave. Confira a PACOTEVICIO_API_KEY no .env do Dudu.")
+		return a.onceADay(ctx, "tracking_auth", "⚠️ "+trackingErrorText(err))
+	case errors.Is(err, tracking.ErrInvalidCode):
+		p.Status = "stopped"
+		save()
+		return Notification{Text: "Parei de rastrear " + parcelLabel(p) + ". " + trackingErrorText(err)}, true
 	case err != nil:
 		p.FailCount++
 		a.log.Warn("rastreando", "id", p.ID, "falhas", p.FailCount, "err", err)
@@ -277,7 +283,7 @@ func (a *Assistant) checkParcel(ctx context.Context, p store.Parcel, now time.Ti
 		b.WriteString(eventText(e))
 	}
 	b.WriteString("\n\n" + tracking.Attribution)
-	n := Notification{Text: b.String()}
+	n := Notification{Text: b.String(), NoPreview: true}
 	if p.Status != "delivered" {
 		n.Buttons = parcelButtons(p.ID)
 	}
@@ -312,4 +318,34 @@ func (a *Assistant) onceADay(ctx context.Context, key, text string) (Notificatio
 		return Notification{}, false
 	}
 	return Notification{Text: text}, true
+}
+
+// trackingErrorText explica em português um erro da API de rastreio que depende de você.
+func trackingErrorText(err error) string {
+	code := tracking.ErrorCode(err)
+	switch code {
+	case "missing_api_key":
+		return "A PACOTEVICIO_API_KEY não chegou à API. Confira o .env do Dudu e recrie o container."
+	case "invalid_api_key":
+		return "O PacoteVício diz que a chave é desconhecida ou foi revogada (invalid_api_key). Copie de novo a chave pv1_… em Chaves de API no painel; gerar uma nova revoga a anterior."
+	case "phone_verification_required":
+		return "O plano Básico do PacoteVício exige telefone verificado (phone_verification_required). Verifique o telefone no painel e tente de novo."
+	case "subscription_inactive":
+		return "A conta do PacoteVício está sem assinatura ativa (subscription_inactive). No painel, ative o plano Básico (grátis) e tente de novo."
+	case "account_suspended":
+		return "A conta do PacoteVício está suspensa (account_suspended). Só o suporte deles resolve."
+	case "invalid_tracking_code":
+		return "O PacoteVício não aceitou esse código (formato inválido)."
+	case "courier_not_detected":
+		return "O PacoteVício não reconheceu a transportadora desse código."
+	case "document_required", "invalid_document":
+		return "A J&T exige o CPF do destinatário para rastrear, e o Dudu ainda não manda esse dado."
+	}
+	if errors.Is(err, tracking.ErrUnauthorized) {
+		return "A API de rastreio recusou a chave. Confira a PACOTEVICIO_API_KEY no .env do Dudu."
+	}
+	if code != "" {
+		return "A API de rastreio respondeu " + code + "."
+	}
+	return "A API de rastreio recusou o pedido."
 }

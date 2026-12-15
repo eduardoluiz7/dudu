@@ -22,8 +22,15 @@ func TestNormalizeCode(t *testing.T) {
 
 func TestTrack(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-API-Key") != "k" {
+		switch r.Header.Get("X-API-Key") {
+		case "k":
+		case "semtelefone":
+			w.WriteHeader(403)
+			w.Write([]byte(`{"error":{"code":"phone_verification_required","message":"Plano Básico sem telefone verificado"}}`))
+			return
+		default:
 			w.WriteHeader(401)
+			w.Write([]byte(`{"error":{"code":"invalid_api_key","message":"A chave é desconhecida ou foi revogada"}}`))
 			return
 		}
 		switch r.URL.Path {
@@ -35,6 +42,13 @@ func TestTrack(t *testing.T) {
 			w.Write([]byte(`{"tracking_code":"VAZIO1234","status":"pending","events":[]}`))
 		case "/v1/track/COTA12345":
 			w.WriteHeader(429)
+			w.Write([]byte(`{"error":{"code":"quota_exceeded"}}`))
+		case "/v1/track/RAPIDO1234":
+			w.WriteHeader(429)
+			w.Write([]byte(`{"error":{"code":"rate_limit_exceeded"}}`))
+		case "/v1/track/XX123456789":
+			w.WriteHeader(422)
+			w.Write([]byte(`{"error":{"code":"courier_not_detected"}}`))
 		default:
 			w.WriteHeader(404)
 		}
@@ -62,8 +76,17 @@ func TestTrack(t *testing.T) {
 	if _, err := c.Track(ctx, "COTA12345"); !errors.Is(err, ErrQuota) {
 		t.Errorf("429: %v", err)
 	}
-	if _, err := NewClient(srv.URL, "errada", time.Second).Track(ctx, "QB123456789BR"); !errors.Is(err, ErrUnauthorized) {
+	if _, err := c.Track(ctx, "RAPIDO1234"); err == nil || errors.Is(err, ErrQuota) || ErrorCode(err) != "rate_limit_exceeded" {
+		t.Errorf("rate limit: %v", err)
+	}
+	if _, err := c.Track(ctx, "XX123456789"); !errors.Is(err, ErrInvalidCode) || ErrorCode(err) != "courier_not_detected" {
+		t.Errorf("422: %v", err)
+	}
+	if _, err := NewClient(srv.URL, "errada", time.Second).Track(ctx, "QB123456789BR"); !errors.Is(err, ErrUnauthorized) || ErrorCode(err) != "invalid_api_key" {
 		t.Errorf("401: %v", err)
+	}
+	if _, err := NewClient(srv.URL, "semtelefone", time.Second).Track(ctx, "QB123456789BR"); !errors.Is(err, ErrAccess) || ErrorCode(err) != "phone_verification_required" {
+		t.Errorf("403: %v", err)
 	}
 	if _, err := NewClient(srv.URL, "", time.Second).Track(ctx, "QB123456789BR"); !errors.Is(err, ErrUnauthorized) {
 		t.Errorf("sem chave: %v", err)

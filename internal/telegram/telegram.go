@@ -154,10 +154,11 @@ func (a *adapter) handleCallback(ctx context.Context, b *bot.Bot, q *models.Call
 		return
 	}
 	if _, err := b.EditMessageText(ctx, &bot.EditMessageTextParams{
-		ChatID:      m.Chat.ID,
-		MessageID:   m.ID,
-		Text:        r.Text,
-		ReplyMarkup: keyboard(r.Buttons, true),
+		ChatID:             m.Chat.ID,
+		MessageID:          m.ID,
+		Text:               r.Text,
+		ReplyMarkup:        keyboard(r.Buttons, true),
+		LinkPreviewOptions: linkPreview(r),
 	}); err != nil {
 		a.log.Warn("editMessageText", "err", err)
 		a.send(ctx, b, m.Chat.ID, r)
@@ -168,13 +169,22 @@ func (a *adapter) send(ctx context.Context, b *bot.Bot, chatID int64, r assistan
 	if r.Text == "" {
 		return
 	}
-	params := &bot.SendMessageParams{ChatID: chatID, Text: r.Text}
+	params := &bot.SendMessageParams{ChatID: chatID, Text: r.Text, LinkPreviewOptions: linkPreview(r)}
 	if kb := keyboard(r.Buttons, false); kb != nil {
 		params.ReplyMarkup = kb
 	}
 	if _, err := b.SendMessage(ctx, params); err != nil {
 		a.log.Error("sendMessage", "err", err)
 	}
+}
+
+// linkPreview desliga a prévia de links quando a resposta pede.
+func linkPreview(r assistant.Reply) *models.LinkPreviewOptions {
+	if !r.NoPreview {
+		return nil
+	}
+	off := true
+	return &models.LinkPreviewOptions{IsDisabled: &off}
 }
 
 // keyboard monta o teclado inline. Com empty = true, devolve um teclado vazio (remove os botões).

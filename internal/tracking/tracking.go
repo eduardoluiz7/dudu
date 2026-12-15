@@ -29,9 +29,68 @@ var (
 	ErrNotFound = errors.New("código sem informações ainda")
 	// ErrUnauthorized: chave da API ausente ou inválida.
 	ErrUnauthorized = errors.New("chave da API de rastreio recusada")
-	// ErrQuota: acabou a cota do mês (ou o limite por minuto).
+	// ErrQuota: acabou a cota do período.
 	ErrQuota = errors.New("cota da API de rastreio esgotada")
+	// ErrAccess: chave válida, mas a conta não pode usar a API (assinatura inativa,
+	// telefone não verificado no plano Básico, conta suspensa).
+	ErrAccess = errors.New("conta da API de rastreio sem acesso")
+	// ErrInvalidCode: o código não é aceito (formato inválido, transportadora não detectada
+	// ou J&T sem documento).
+	ErrInvalidCode = errors.New("código de rastreio não aceito")
 )
+
+// APIError é um erro devolvido pela API, com o error.code dela.
+type APIError struct {
+	Status  int
+	Code    string
+	Message string
+	kind    error
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("PacoteVício %d %s: %s", e.Status, e.Code, e.Message)
+}
+
+// Unwrap permite errors.Is(err, ErrUnauthorized) e afins.
+func (e *APIError) Unwrap() error { return e.kind }
+
+// ErrorCode devolve o error.code da API, ou "" se err não veio dela.
+func ErrorCode(err error) string {
+	var e *APIError
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return ""
+}
+
+type apiErrorBody struct {
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func apiError(status int, body []byte) error {
+	var b apiErrorBody
+	_ = json.Unmarshal(body, &b)
+	e := &APIError{Status: status, Code: b.Error.Code, Message: b.Error.Message}
+	switch {
+	case status == http.StatusUnauthorized:
+		e.kind = ErrUnauthorized
+	case status == http.StatusForbidden:
+		e.kind = ErrAccess
+	case status == http.StatusNotFound && e.Code != "not_found":
+		e.kind = ErrNotFound
+	case status == http.StatusTooManyRequests && e.Code != "rate_limit_exceeded":
+		e.kind = ErrQuota
+	case status == http.StatusBadRequest && e.Code == "invalid_tracking_code",
+		status == http.StatusUnprocessableEntity && (e.Code == "courier_not_detected" || e.Code == "document_required" || e.Code == "invalid_document"):
+		e.kind = ErrInvalidCode
+	default:
+		e.kind = errors.New("falha na API de rastreio")
+	}
+	return e
+}
 
 // Event é uma movimentação.
 type Event struct {
@@ -119,21 +178,15 @@ func (c *Client) Track(ctx context.Context, code string) (Shipment, error) {
 	}
 	req.Header.Set("X-API-Key", c.key)
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "DuduBot/1.0")
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return Shipment{}, err
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	switch {
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return Shipment{}, ErrUnauthorized
-	case resp.StatusCode == http.StatusNotFound:
-		return Shipment{}, ErrNotFound
-	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusPaymentRequired:
-		return Shipment{}, ErrQuota
-	case resp.StatusCode >= 300:
-		return Shipment{}, fmt.Errorf("API de rastreio respondeu %d", resp.StatusCode)
+	if resp.StatusCode >= 300 {
+		return Shipment{}, apiError(resp.StatusCode, body)
 	}
 	var r apiResponse
 	if err := json.Unmarshal(body, &r); err != nil {

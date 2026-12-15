@@ -14,8 +14,10 @@ import (
 	"github.com/eduardoluiz7/dudu/internal/config"
 	"github.com/eduardoluiz7/dudu/internal/invites"
 	"github.com/eduardoluiz7/dudu/internal/linkmeta"
+	"github.com/eduardoluiz7/dudu/internal/price"
 	"github.com/eduardoluiz7/dudu/internal/store"
 	"github.com/eduardoluiz7/dudu/internal/telegram"
+	"github.com/eduardoluiz7/dudu/internal/tracking"
 )
 
 func main() {
@@ -42,15 +44,25 @@ func run(log *slog.Logger) error {
 	defer st.Close()
 
 	inv := invites.NewClient(cfg.InviteAPIURL, cfg.InviteAPIToken, cfg.InviteTimeout, nil)
+	var tracker assistant.Tracker // nil (de verdade) desliga o /rastrear
+	if cfg.PacoteVicioAPIKey != "" {
+		tracker = tracking.NewClient("", cfg.PacoteVicioAPIKey, 15*time.Second)
+	} else {
+		log.Warn("PACOTEVICIO_API_KEY vazia: /rastrear desligado")
+	}
 	a := assistant.New(assistant.Options{
-		Store:     st,
-		Invites:   inv,
-		Titles:    linkmeta.NewFetcher(8 * time.Second),
-		Log:       log,
-		Location:  cfg.Location,
-		DailyHour: cfg.DailyHour,
+		Store:      st,
+		Invites:    inv,
+		Titles:     linkmeta.NewFetcher(8 * time.Second),
+		Log:        log,
+		Location:   cfg.Location,
+		DailyHour:  cfg.DailyHour,
+		Prices:     price.NewFetcher(15 * time.Second),
+		Tracker:    tracker,
+		PriceEvery: cfg.PriceCheckEvery,
+		TrackEvery: cfg.TrackingCheckEvery,
 	})
 
-	log.Info("iniciando", "invite_api", cfg.InviteAPIURL, "db", cfg.DBPath, "timezone", cfg.Location, "daily_hour", cfg.DailyHour, "allowed_user_id", cfg.AllowedUserID)
+	log.Info("iniciando", "invite_api", cfg.InviteAPIURL, "db", cfg.DBPath, "timezone", cfg.Location, "daily_hour", cfg.DailyHour, "price_every", cfg.PriceCheckEvery, "tracking_every", cfg.TrackingCheckEvery, "allowed_user_id", cfg.AllowedUserID)
 	return telegram.Run(ctx, cfg.TelegramToken, cfg.AllowedUserID, a, log)
 }

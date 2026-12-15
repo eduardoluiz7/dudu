@@ -146,6 +146,12 @@ func (a *Assistant) formatWhen(t time.Time) string {
 
 var weekdayShort = [...]string{"dom", "seg", "ter", "qua", "qui", "sex", "sáb"}
 
+// Janela local em que o Dudu confere preços e rastreios.
+const (
+	checkFromHour  = 7
+	checkUntilHour = 23
+)
+
 // Notification é uma mensagem que o Dudu manda por conta própria.
 type Notification = Reply
 
@@ -174,6 +180,11 @@ func (a *Assistant) Tick(ctx context.Context) []Notification {
 	}
 	if n, ok := a.dailySummary(ctx); ok {
 		out = append(out, n)
+	}
+	// Preços e rastreios só fora da madrugada: ninguém quer "baixou!" às 3h, e economiza consultas.
+	if h := a.now().In(a.loc).Hour(); h >= checkFromHour && h < checkUntilHour {
+		out = append(out, a.checkPrices(ctx)...)
+		out = append(out, a.checkParcels(ctx)...)
 	}
 	return out
 }

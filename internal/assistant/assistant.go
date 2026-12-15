@@ -64,6 +64,14 @@ type Options struct {
 	Location *time.Location
 	// DailyHour é a hora local do resumo diário; negativo desliga.
 	DailyHour int
+	// Prices lê preços de produtos. nil desliga o alerta de preço.
+	Prices PriceFetcher
+	// Tracker consulta rastreios. nil desliga o rastreio.
+	Tracker Tracker
+	// PriceEvery é o intervalo entre checagens de preço. Zero = 6 h.
+	PriceEvery time.Duration
+	// TrackEvery é o intervalo entre consultas de rastreio. Zero = 4 h.
+	TrackEvery time.Duration
 }
 
 // Assistant processa comandos e callbacks.
@@ -75,6 +83,11 @@ type Assistant struct {
 	now       func() time.Time
 	loc       *time.Location
 	dailyHour int
+
+	prices     PriceFetcher
+	tracker    Tracker
+	priceEvery time.Duration
+	trackEvery time.Duration
 }
 
 // New cria o Assistant.
@@ -89,9 +102,16 @@ func New(o Options) *Assistant {
 			o.Location = time.UTC
 		}
 	}
+	if o.PriceEvery <= 0 {
+		o.PriceEvery = 6 * time.Hour
+	}
+	if o.TrackEvery <= 0 {
+		o.TrackEvery = 4 * time.Hour
+	}
 	return &Assistant{
 		store: o.Store, invites: o.Invites, titles: o.Titles, log: o.Log,
 		now: time.Now, loc: o.Location, dailyHour: o.DailyHour,
+		prices: o.Prices, tracker: o.Tracker, priceEvery: o.PriceEvery, trackEvery: o.TrackEvery,
 	}
 }
 
@@ -108,6 +128,10 @@ func Commands() [][2]string {
 		{"lembretes", "Próximos lembretes"},
 		{"nota", "Nota rápida: /nota texto"},
 		{"notas", "Últimas notas ou busca: /notas termo"},
+		{"monitorar", "Alerta de preço: /monitorar LINK 300"},
+		{"precos", "Produtos com alerta de preço"},
+		{"rastrear", "Rastrear encomenda: /rastrear CÓDIGO apelido"},
+		{"encomendas", "Encomendas em rastreio"},
 		{"convite", "Convite do Amavio: /convite Nome [72h|3d]"},
 		{"convites", "Últimos convites do Amavio"},
 		{"ajuda", "O que o Dudu sabe fazer"},
@@ -145,6 +169,18 @@ func (a *Assistant) HandleCommand(ctx context.Context, cmd, args string) Reply {
 		return a.listReminders(ctx)
 	case "cancelar":
 		return a.cancelReminder(ctx, args)
+	case "monitorar":
+		return a.addWatch(ctx, args)
+	case "precos", "preços":
+		return a.listWatches(ctx)
+	case "desmonitorar":
+		return a.stopWatch(ctx, args)
+	case "rastrear", "rastreio":
+		return a.addParcel(ctx, args)
+	case "encomendas":
+		return a.listParcels(ctx)
+	case "desrastrear":
+		return a.stopParcel(ctx, args)
 	default:
 		return Reply{Text: "Não conheço esse comando. Mande /ajuda para ver o que eu sei fazer."}
 	}
@@ -173,6 +209,10 @@ func (a *Assistant) HandleCallback(ctx context.Context, data string) Reply {
 		return a.noteCallback(ctx, strings.TrimPrefix(data, "note:"))
 	case strings.HasPrefix(data, "rem:"):
 		return a.reminderCallback(ctx, strings.TrimPrefix(data, "rem:"))
+	case strings.HasPrefix(data, "pw:"):
+		return a.watchCallback(ctx, strings.TrimPrefix(data, "pw:"))
+	case strings.HasPrefix(data, "pc:"):
+		return a.parcelCallback(ctx, strings.TrimPrefix(data, "pc:"))
 	default:
 		return Reply{Toast: "Botão desconhecido."}
 	}
@@ -196,6 +236,14 @@ func (a *Assistant) help() Reply {
 		"📝 Notas",
 		"Qualquer texto sem link que você me mandar vira nota.",
 		"/notas: últimas notas · /notas termo: busca · /apagarnota 5",
+		"",
+		"💰 Alerta de preço",
+		"/monitorar LINK 300: aviso quando o produto ficar em R$ 300 ou menos (sem valor, aviso no menor preço já visto)",
+		"/precos: produtos monitorados · /desmonitorar 2: para",
+		"",
+		"📦 Rastreio",
+		"/rastrear QB123456789BR fone novo: aviso a cada movimentação (Correios, AliExpress, Shopee, Jadlog, J&T, Total Express)",
+		"/encomendas: o que está a caminho · /desrastrear 2: para",
 		"",
 		"💌 Amavio",
 		"/convite Nome: link de cadastro válido por 7 dias (ou /convite Nome 72h, /convite Nome 3d)",

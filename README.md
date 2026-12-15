@@ -1,6 +1,6 @@
 # Dudu
 
-Assistente pessoal no Telegram, feito em Go. Guarda links para ver ou ler depois, manda lembretes, anota coisas soltas, faz um resumo toda manhã e gera convites de cadastro para o Amavio.
+Assistente pessoal no Telegram, feito em Go. Guarda links para ver ou ler depois, manda lembretes, anota coisas soltas, faz um resumo toda manhã, avisa quando um produto baixa de preço, rastreia encomendas e gera convites de cadastro para o Amavio.
 
 - Fala com o Telegram por **long polling**: não precisa de domínio, porta aberta nem certificado.
 - Responde **só ao seu user id** do Telegram, e só em chat privado. Qualquer outra pessoa é ignorada e registrada no log.
@@ -40,6 +40,36 @@ Qualquer texto sem link que você mandar vira nota, com o botão 🗑 Desfazer. 
 
 Todo dia às 8h (configurável) chegam os lembretes do dia, o tamanho da fila e uma sugestão sorteada da fila. Se não houver nada, ele não manda.
 
+### 💰 Alerta de preço
+
+| Comando | O que faz |
+| --- | --- |
+| `/monitorar LINK 300` | Guarda o produto e avisa quando ele ficar em R$ 300 ou menos. Aceita `299,90`, `R$ 1.299,90` etc. |
+| `/monitorar LINK` | Sem alvo: avisa sempre que o preço chegar no menor valor já visto. |
+| `/precos` | Produtos monitorados, com preço atual, alvo e menor preço visto. |
+| `/desmonitorar 2` | Para de monitorar o produto 2 (também tem o botão 🛑 nas mensagens). |
+
+- O preço vem da própria página do produto, sem API paga: primeiro dos dados estruturados (JSON-LD `Product`/`Offer`, que Mercado Livre, Magalu, Kabum e a maioria das lojas publicam), depois das metatags de preço e, na Amazon, do preço visível.
+- Sites que pedem captcha ou recusam robôs (a Amazon às vezes faz isso) não dão para monitorar; o Dudu avisa na hora.
+- Abaixo do alvo, ele avisa uma vez, e de novo só se baixar mais ou se subir acima do alvo e cair outra vez.
+- Se a leitura falhar 4 vezes seguidas (anúncio encerrado, página mudou), chega um aviso com o botão para parar.
+
+### 📦 Rastreio de encomendas
+
+| Comando | O que faz |
+| --- | --- |
+| `/rastrear QB123456789BR fone novo` | Começa a rastrear, com um apelido opcional, e mostra a última movimentação. |
+| `/encomendas` | O que está a caminho e o que foi entregue nos últimos 7 dias. |
+| `/desrastrear 2` | Para de rastrear a encomenda 2. |
+
+- Usa a API do [PacoteVício](https://pacotevicio.dev), que detecta a transportadora pelo código: Correios, AliExpress/Cainiao, Shopee, Jadlog, J&T Express, Total Express e Anjun. Loggi não está coberta.
+- O plano grátis dá **1.000 consultas por mês** e pede um link para o PacoteVício junto do rastreio; por isso as mensagens terminam com "Rastreio via PacoteVício".
+- Com a consulta a cada 4 h, só entre 7h e 23h, cada encomenda gasta cerca de 120 consultas por mês: dá para acompanhar umas 7 ao mesmo tempo sem sair do grátis. Ao ser entregue, a encomenda para de ser consultada; depois de 90 dias sem entrega, o Dudu desiste e avisa.
+- Código ainda sem informação (recém-postado) fica guardado e o Dudu avisa na primeira movimentação.
+- Se a cota do mês acabar ou a chave for recusada, chega um aviso (no máximo um por dia).
+
+Preços e rastreios só são conferidos entre 7h e 23h, para não chegar aviso de madrugada.
+
 ### 💌 Convites do Amavio
 
 | Comando | O que faz |
@@ -74,6 +104,9 @@ Copie `.env.example` para `.env` e preencha:
 | `AMAVIO_NETWORK` | não | Rede Docker do Amavio onde o Dudu entra. Padrão `weddingspages_default`. Só o `compose.yaml` usa. |
 | `TIMEZONE` | não | Fuso dos lembretes. Padrão `America/Sao_Paulo`. |
 | `DAILY_SUMMARY_HOUR` | não | Hora do resumo diário (0 a 23). Padrão `8`; `off` desliga. |
+| `PACOTEVICIO_API_KEY` | não | Chave da API de rastreio ([pacotevicio.dev](https://pacotevicio.dev), plano grátis). Vazia desliga o `/rastrear`. |
+| `PRICE_CHECK_INTERVAL` | não | Intervalo entre checagens de preço. Padrão `6h`, mínimo `30m`. |
+| `TRACKING_CHECK_INTERVAL` | não | Intervalo entre consultas de rastreio. Padrão `4h`, mínimo `30m`. |
 | `INVITE_API_TIMEOUT` | não | Tempo máximo da chamada de convite. Padrão `10s`. |
 | `DB_PATH` | não | Arquivo SQLite. Padrão `dudu.db`; no container, `/data/dudu.db`. |
 
@@ -153,7 +186,9 @@ cmd/dudu/              ponto de entrada
 internal/config/       leitura das variáveis de ambiente
 internal/invites/      cliente do endpoint de convites do Amavio
 internal/linkmeta/     título e tipo de links, sem IA
-internal/store/        SQLite: fila, notas, lembretes, convites
+internal/price/        preço de páginas de produto (JSON-LD, metatags), sem API paga
+internal/tracking/     cliente da API de rastreio do PacoteVício
+internal/store/        SQLite: fila, notas, lembretes, convites, alertas de preço, encomendas
 internal/assistant/    lógica dos comandos, lembretes e resumo, sem depender do Telegram
 internal/telegram/     adaptador do Telegram (long polling, whitelist, botões, agendador)
 compose.yaml           deploy na VM, na rede do Amavio

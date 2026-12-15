@@ -32,6 +32,13 @@ type Config struct {
 	Location *time.Location
 	// DailyHour é a hora local do resumo diário; -1 desliga.
 	DailyHour int
+
+	// PacoteVicioAPIKey é a chave da API de rastreio. Vazia desliga o /rastrear.
+	PacoteVicioAPIKey string
+	// PriceCheckEvery é o intervalo entre checagens de preço.
+	PriceCheckEvery time.Duration
+	// TrackingCheckEvery é o intervalo entre consultas de rastreio.
+	TrackingCheckEvery time.Duration
 }
 
 // FromEnv carrega a configuração a partir de os.Getenv.
@@ -108,6 +115,27 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("DAILY_SUMMARY_HOUR inválida: %q (use 0 a 23 ou off)", raw))
 		} else {
 			cfg.DailyHour = h
+		}
+	}
+
+	cfg.PacoteVicioAPIKey = get("PACOTEVICIO_API_KEY")
+	durations := []struct {
+		key string
+		def time.Duration
+		dst *time.Duration
+	}{
+		{"PRICE_CHECK_INTERVAL", 6 * time.Hour, &cfg.PriceCheckEvery},
+		{"TRACKING_CHECK_INTERVAL", 4 * time.Hour, &cfg.TrackingCheckEvery},
+	}
+	for _, d := range durations {
+		*d.dst = d.def
+		if raw := get(d.key); raw != "" {
+			v, err := time.ParseDuration(raw)
+			if err != nil || v < 30*time.Minute {
+				errs = append(errs, fmt.Errorf("%s inválida: %q (use algo como 4h; mínimo 30m)", d.key, raw))
+			} else {
+				*d.dst = v
+			}
 		}
 	}
 

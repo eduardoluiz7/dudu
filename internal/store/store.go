@@ -121,6 +121,15 @@ var migrations = []string{
 		created_at      INTEGER NOT NULL
 	);
 	CREATE INDEX parcels_due ON parcels(status, next_check_at);`,
+
+	// 4: histórico curto da conversa com a IA.
+	`CREATE TABLE chat_messages (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		role       TEXT    NOT NULL, -- user | assistant
+		content    TEXT    NOT NULL,
+		created_at INTEGER NOT NULL
+	);
+	CREATE INDEX chat_messages_created ON chat_messages(created_at);`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

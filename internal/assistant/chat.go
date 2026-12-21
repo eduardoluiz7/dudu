@@ -214,7 +214,7 @@ func (a *Assistant) converse(ctx context.Context, text string) Reply {
 	if err != nil {
 		a.log.Warn("IA indisponível, salvando como nota", "err", err)
 		r := a.addNote(ctx, text)
-		r.Text = "🤖 Não consegui falar com a IA agora, então guardei sua mensagem como nota.\n" + r.Text
+		r.Text = "🤖 Não consegui falar com a IA agora, então guardei sua mensagem como nota.\nMotivo: " + errReason(err) + "\n\n" + r.Text
 		return r
 	}
 
@@ -276,4 +276,13 @@ func (a *Assistant) forget(ctx context.Context) Reply {
 		return Reply{Text: "Não consegui apagar o histórico."}
 	}
 	return Reply{Text: "🧹 Pronto, esqueci a nossa conversa. Notas, fila e lembretes continuam guardados."}
+}
+
+// errReason resume o erro da IA numa linha curta para mostrar no chat.
+func errReason(err error) string {
+	s := strings.Join(strings.Fields(err.Error()), " ")
+	if utf8.RuneCountInString(s) > 300 {
+		s = string([]rune(s)[:300]) + "…"
+	}
+	return s
 }

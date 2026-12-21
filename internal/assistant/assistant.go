@@ -74,6 +74,8 @@ type Options struct {
 	PriceEvery time.Duration
 	// TrackEvery é o intervalo entre consultas de rastreio. Zero = 4 h.
 	TrackEvery time.Duration
+	// Brain é a IA que entende mensagens em linguagem natural. nil = texto sem link vira nota.
+	Brain Brain
 }
 
 // Assistant processa comandos e callbacks.
@@ -90,6 +92,7 @@ type Assistant struct {
 	tracker    Tracker
 	priceEvery time.Duration
 	trackEvery time.Duration
+	brain      Brain
 }
 
 // New cria o Assistant.
@@ -114,6 +117,7 @@ func New(o Options) *Assistant {
 		store: o.Store, invites: o.Invites, titles: o.Titles, log: o.Log,
 		now: time.Now, loc: o.Location, dailyHour: o.DailyHour,
 		prices: o.Prices, tracker: o.Tracker, priceEvery: o.PriceEvery, trackEvery: o.TrackEvery,
+		brain: o.Brain,
 	}
 }
 
@@ -136,6 +140,7 @@ func Commands() [][2]string {
 		{"encomendas", "Encomendas em rastreio"},
 		{"convite", "Convite do Amavio: /convite Nome [72h|3d]"},
 		{"convites", "Últimos convites do Amavio"},
+		{"esquecer", "Apaga o histórico da conversa com a IA"},
 		{"ajuda", "O que o Dudu sabe fazer"},
 	}
 }
@@ -183,17 +188,23 @@ func (a *Assistant) HandleCommand(ctx context.Context, cmd, args string) Reply {
 		return a.listParcels(ctx)
 	case "desrastrear":
 		return a.stopParcel(ctx, args)
+	case "esquecer":
+		return a.forget(ctx)
 	default:
 		return Reply{Text: "Não conheço esse comando. Mande /ajuda para ver o que eu sei fazer."}
 	}
 }
 
-// HandleText trata uma mensagem que não é comando: com link, salva na fila; sem link, vira nota.
+// HandleText trata uma mensagem que não é comando: com link, salva na fila; sem link, vai para
+// a IA (ou vira nota, se não houver IA).
 // links são URLs que o Telegram marcou na mensagem (inclusive links escondidos em texto).
 func (a *Assistant) HandleText(ctx context.Context, text string, links []string) Reply {
 	urls := extractURLs(text, links)
 	if len(urls) > 0 {
 		return a.saveLinks(ctx, text, urls)
+	}
+	if a.brain != nil {
+		return a.converse(ctx, text)
 	}
 	return a.addNote(ctx, text)
 }
@@ -224,6 +235,8 @@ func (a *Assistant) help() Reply {
 	lines := []string{
 		"Oi, eu sou o Dudu! Sei fazer isto:",
 		"",
+		"💬 " + a.chatHelp(),
+		"",
 		"📌 Ver/ler depois",
 		"Mande ou encaminhe um link e eu guardo, com título e tipo (vídeo, leitura, assistir, podcast). Use #tags na mensagem para organizar.",
 		"/lista: o que falta ver. Filtre com /lista video ou /lista #viagem",
@@ -236,7 +249,7 @@ func (a *Assistant) help() Reply {
 		"/lembretes: próximos lembretes · /cancelar 3: cancela o lembrete 3",
 		"",
 		"📝 Notas",
-		"Qualquer texto sem link que você me mandar vira nota.",
+		"/nota texto: guarda uma nota",
 		"/notas: últimas notas · /notas termo: busca · /apagarnota 5",
 		"",
 		"💰 Alerta de preço",
@@ -442,4 +455,11 @@ func (a *Assistant) listInvites(ctx context.Context) Reply {
 
 func (a *Assistant) formatTime(t time.Time) string {
 	return t.In(a.loc).Format("02/01 15:04")
+}
+
+func (a *Assistant) chatHelp() string {
+	if a.brain != nil {
+		return "Pode falar comigo normalmente, sem comando: \"me lembra amanhã às 9 de pagar o buffet\", \"o que tem na minha fila de vídeos?\". /esquecer apaga o histórico da conversa."
+	}
+	return "Qualquer texto sem link que você me mandar vira nota."
 }

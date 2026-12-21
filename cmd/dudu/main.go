@@ -10,6 +10,7 @@ import (
 	"time"
 	_ "time/tzdata" // fuso America/Sao_Paulo mesmo em imagens sem tzdata
 
+	"github.com/eduardoluiz7/dudu/internal/ai"
 	"github.com/eduardoluiz7/dudu/internal/assistant"
 	"github.com/eduardoluiz7/dudu/internal/config"
 	"github.com/eduardoluiz7/dudu/internal/invites"
@@ -50,6 +51,22 @@ func run(log *slog.Logger) error {
 	} else {
 		log.Warn("PACOTEVICIO_API_KEY vazia: /rastrear desligado")
 	}
+	var providers []ai.Provider
+	if cfg.GroqAPIKey != "" {
+		providers = append(providers, ai.Provider{Name: "groq", BaseURL: ai.GroqURL, APIKey: cfg.GroqAPIKey, Model: cfg.GroqModel})
+	}
+	if cfg.GeminiAPIKey != "" {
+		providers = append(providers, ai.Provider{Name: "gemini", BaseURL: ai.GeminiURL, APIKey: cfg.GeminiAPIKey, Model: cfg.GeminiModel})
+	}
+	var brain assistant.Brain // nil (de verdade) desliga a conversa com IA
+	if len(providers) > 0 {
+		c := ai.NewClient(30*time.Second, providers...)
+		brain = c
+		log.Info("conversa com IA ligada", "providers", c.Names())
+	} else {
+		log.Warn("GROQ_API_KEY e GEMINI_API_KEY vazias: conversa com IA desligada (texto sem link vira nota)")
+	}
+
 	a := assistant.New(assistant.Options{
 		Store:      st,
 		Invites:    inv,
@@ -61,6 +78,7 @@ func run(log *slog.Logger) error {
 		Tracker:    tracker,
 		PriceEvery: cfg.PriceCheckEvery,
 		TrackEvery: cfg.TrackingCheckEvery,
+		Brain:      brain,
 	})
 
 	log.Info("iniciando", "invite_api", cfg.InviteAPIURL, "db", cfg.DBPath, "timezone", cfg.Location, "daily_hour", cfg.DailyHour, "price_every", cfg.PriceCheckEvery, "tracking_every", cfg.TrackingCheckEvery, "allowed_user_id", cfg.AllowedUserID)

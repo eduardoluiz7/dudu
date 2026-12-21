@@ -5,9 +5,22 @@ Assistente pessoal no Telegram, feito em Go. Guarda links para ver ou ler depois
 - Fala com o Telegram por **long polling**: não precisa de domínio, porta aberta nem certificado.
 - Responde **só ao seu user id** do Telegram, e só em chat privado. Qualquer outra pessoa é ignorada e registrada no log.
 - Guarda tudo num arquivo **SQLite** (`modernc.org/sqlite`, sem CGO).
-- **Sem IA e sem custo extra:** títulos vêm do `<title>`/`og:title` da página, e as datas são lidas por regras em português.
+- **Conversa com IA grátis (opcional):** com uma chave da Groq, dá para falar normalmente ("me lembra amanhã às 9 de pagar o buffet"). Sem chave, tudo funciona por comandos e não há custo nenhum.
+- Títulos vêm do `<title>`/`og:title` da página, e as datas são lidas por regras em português.
 
 ## O que ele faz
+
+### 💬 Conversa
+
+Com `GROQ_API_KEY` no `.env`, qualquer mensagem sem link e sem `/` vai para um modelo de IA (Llama 3.3 70B na Groq, plano grátis). A IA só entende o pedido e escolhe qual ação do Dudu usar; quem executa é o próprio Dudu, com as mesmas regras dos comandos. Por isso a resposta de uma ação é a mesma do comando, e o convite continua pedindo confirmação no botão.
+
+- "anota que o buffet pediu o contrato até sexta" vira nota; "me lembra sexta às 18h de buscar o terno" vira lembrete; "o que tem na fila de vídeos?" lista a fila; "marca o 12 como visto" usa o número da lista.
+- Pergunta ou papo sem ação recebe uma resposta curta da IA.
+- O Dudu lembra das últimas mensagens das últimas 6 horas (guardadas no SQLite por 7 dias). `/esquecer` apaga esse histórico.
+- Se a IA não responder (cota grátis estourada, rede), a mensagem vira nota e o Dudu avisa. Com `GEMINI_API_KEY`, o Gemini é tentado antes disso.
+- Links continuam indo direto para a fila, sem passar pela IA. Os comandos continuam funcionando igual.
+
+O texto das mensagens sem link vai para a Groq (e para o Google, se o Gemini estiver ligado). A Groq não usa os dados para treinar modelos; o Google, no plano grátis, pode usar.
 
 ### 📌 Ver/ler depois
 
@@ -34,7 +47,7 @@ Sem horário, vale 9h. Na hora marcada chega "⏰ texto" com os botões **+15 mi
 
 ### 📝 Notas
 
-Qualquer texto sem link que você mandar vira nota, com o botão 🗑 Desfazer. Também dá para usar `/nota texto`. Depois, `/notas` mostra as últimas, `/notas florista` busca e `/apagarnota 5` apaga.
+Sem IA, qualquer texto sem link que você mandar vira nota, com o botão 🗑 Desfazer. Com IA, peça "anota ..." ou use `/nota texto`. Depois, `/notas` mostra as últimas, `/notas florista` busca e `/apagarnota 5` apaga.
 
 ### ☀️ Resumo diário
 
@@ -106,6 +119,10 @@ Copie `.env.example` para `.env` e preencha:
 | `TIMEZONE` | não | Fuso dos lembretes. Padrão `America/Sao_Paulo`. |
 | `DAILY_SUMMARY_HOUR` | não | Hora do resumo diário (0 a 23). Padrão `8`; `off` desliga. |
 | `PACOTEVICIO_API_KEY` | não | Chave da API de rastreio ([pacotevicio.dev](https://pacotevicio.dev), plano grátis). Vazia desliga o `/rastrear`. |
+| `GROQ_API_KEY` | não | Chave da Groq ([console.groq.com/keys](https://console.groq.com/keys), grátis). Liga a conversa com IA. |
+| `GROQ_MODEL` | não | Modelo da Groq. Padrão `llama-3.3-70b-versatile`. |
+| `GEMINI_API_KEY` | não | Chave do Google AI Studio, usada como reserva se a Groq falhar (ou sozinha). |
+| `GEMINI_MODEL` | não | Modelo do Gemini. Padrão `gemini-flash-latest`. |
 | `PRICE_CHECK_INTERVAL` | não | Intervalo entre checagens de preço. Padrão `6h`, mínimo `30m`. |
 | `TRACKING_CHECK_INTERVAL` | não | Intervalo entre consultas de rastreio. Padrão `4h`, mínimo `30m`. |
 | `INVITE_API_TIMEOUT` | não | Tempo máximo da chamada de convite. Padrão `10s`. |

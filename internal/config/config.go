@@ -39,6 +39,13 @@ type Config struct {
 	PriceCheckEvery time.Duration
 	// TrackingCheckEvery é o intervalo entre consultas de rastreio.
 	TrackingCheckEvery time.Duration
+
+	// GroqAPIKey e GroqModel configuram a IA principal. Chave vazia = sem Groq.
+	GroqAPIKey string
+	GroqModel  string
+	// GeminiAPIKey e GeminiModel configuram a IA reserva. Chave vazia = sem Gemini.
+	GeminiAPIKey string
+	GeminiModel  string
 }
 
 // FromEnv carrega a configuração a partir de os.Getenv.
@@ -119,6 +126,15 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	cfg.PacoteVicioAPIKey = get("PACOTEVICIO_API_KEY")
+
+	cfg.GroqAPIKey, cfg.GroqModel = get("GROQ_API_KEY"), get("GROQ_MODEL")
+	if cfg.GroqModel == "" {
+		cfg.GroqModel = "llama-3.3-70b-versatile"
+	}
+	cfg.GeminiAPIKey, cfg.GeminiModel = get("GEMINI_API_KEY"), get("GEMINI_MODEL")
+	if cfg.GeminiModel == "" {
+		cfg.GeminiModel = "gemini-flash-latest"
+	}
 	durations := []struct {
 		key string
 		def time.Duration

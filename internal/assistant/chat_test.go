@@ -109,7 +109,7 @@ func TestChatFallsBackToNote(t *testing.T) {
 	e.a.brain = &fakeBrain{err: errors.New("429")}
 
 	r := e.a.HandleText(ctx, "ligar para a florista", nil)
-	if !strings.Contains(r.Text, "IA") || !strings.Contains(r.Text, "Nota #1") {
+	if !strings.Contains(r.Text, "Motivo: 429") || !strings.Contains(r.Text, "Nota #1") {
 		t.Fatalf("reply = %q", r.Text)
 	}
 	if notes, _ := e.store.Notes(ctx, "", 10); len(notes) != 1 {

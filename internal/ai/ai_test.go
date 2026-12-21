@@ -56,3 +56,29 @@ func TestChatAllFail(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestChatRetriesWithoutToolsOnToolUseFailed(t *testing.T) {
+	var calls []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		json.NewDecoder(r.Body).Decode(&req)
+		calls = append(calls, len(req.Tools))
+		if len(req.Tools) > 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error":{"message":"Failed to call a function. Please adjust your prompt.","type":"invalid_request_error","code":"tool_use_failed"}}`))
+			return
+		}
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"Tudo ótimo!"}}]}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(time.Second, Provider{Name: "groq", BaseURL: srv.URL, Model: "m"})
+	tools := []Tool{{Type: "function", Function: Function{Name: "x", Parameters: map[string]any{"type": "object"}}}}
+	m, err := c.Chat(context.Background(), []Message{{Role: "user", Content: "beleza?"}}, tools)
+	if err != nil || m.Content != "Tudo ótimo!" {
+		t.Fatalf("m = %+v, err = %v", m, err)
+	}
+	if len(calls) != 2 || calls[0] != 1 || calls[1] != 0 {
+		t.Errorf("chamadas = %v", calls)
+	}
+}

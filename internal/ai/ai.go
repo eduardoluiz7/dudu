@@ -90,6 +90,9 @@ func (c *Client) Chat(ctx context.Context, msgs []Message, tools []Tool) (Messag
 	var errs []error
 	for _, p := range c.providers {
 		m, err := c.chat(ctx, p, msgs, tools)
+		if err != nil && len(tools) > 0 && toolUseFailed(err) {
+			m, err = c.chat(ctx, p, msgs, nil)
+		}
 		if err == nil {
 			return m, nil
 		}
@@ -104,7 +107,18 @@ func (c *Client) Chat(ctx context.Context, msgs []Message, tools []Tool) (Messag
 // APIError é uma resposta de erro do provedor.
 type APIError struct {
 	Status  int
+	Code    string // ex.: "tool_use_failed", "invalid_api_key"
 	Message string
+}
+
+// toolUseFailed diz se o modelo gerou uma chamada de ferramenta malformada (acontece com alguns
+// modelos na Groq em conversa sem ação). Aí vale tentar de novo sem ferramentas.
+func toolUseFailed(err error) bool {
+	var e *APIError
+	if !errors.As(err, &e) || e.Status != http.StatusBadRequest {
+		return false
+	}
+	return e.Code == "tool_use_failed" || strings.Contains(strings.ToLower(e.Message), "failed to call a function")
 }
 
 func (e *APIError) Error() string {
@@ -130,7 +144,7 @@ type chatResponse struct {
 }
 
 func (c *Client) chat(ctx context.Context, p Provider, msgs []Message, tools []Tool) (Message, error) {
-	req := chatRequest{Model: p.Model, Messages: msgs, Tools: tools, Temperature: 0.3, MaxTokens: 1024}
+	req := chatRequest{Model: p.Model, Messages: msgs, Tools: tools, Temperature: 0.3, MaxTokens: 2048}
 	if len(tools) > 0 {
 		req.ToolChoice = "auto"
 	}
@@ -155,7 +169,8 @@ func (c *Client) chat(ctx context.Context, p Provider, msgs []Message, tools []T
 		return Message{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Message{}, &APIError{Status: resp.StatusCode, Message: errorMessage(raw)}
+		code, msg := errorMessage(raw)
+		return Message{}, &APIError{Status: resp.StatusCode, Code: code, Message: msg}
 	}
 	var out chatResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -167,27 +182,33 @@ func (c *Client) chat(ctx context.Context, p Provider, msgs []Message, tools []T
 	return out.Choices[0].Message, nil
 }
 
-// errorMessage tira a mensagem de erro do corpo (formato da OpenAI ou lista do Gemini).
-func errorMessage(raw []byte) string {
-	var one struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
+type apiErrorBody struct {
+	Error struct {
+		Message string `json:"message"`
+		Code    any    `json:"code"` // texto na OpenAI/Groq, número no Gemini
+	} `json:"error"`
+}
+
+// errorMessage tira o código e a mensagem de erro do corpo (formato da OpenAI ou lista do Gemini).
+func errorMessage(raw []byte) (code, msg string) {
+	var one apiErrorBody
 	if json.Unmarshal(raw, &one) == nil && one.Error.Message != "" {
-		return one.Error.Message
+		return codeString(one.Error.Code), one.Error.Message
 	}
-	var list []struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
+	var list []apiErrorBody
 	if json.Unmarshal(raw, &list) == nil && len(list) > 0 && list[0].Error.Message != "" {
-		return list[0].Error.Message
+		return codeString(list[0].Error.Code), list[0].Error.Message
 	}
 	s := strings.TrimSpace(string(raw))
 	if len(s) > 200 {
 		s = s[:200]
 	}
-	return s
+	return "", s
+}
+
+func codeString(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
 }

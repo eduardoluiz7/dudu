@@ -12,7 +12,7 @@ Assistente pessoal no Telegram, feito em Go. Guarda links para ver ou ler depois
 
 ### 💬 Conversa
 
-Com `GROQ_API_KEY` no `.env`, qualquer mensagem sem link e sem `/` vai para um modelo de IA (Llama 3.3 70B na Groq, plano grátis). A IA só entende o pedido e escolhe qual ação do Dudu usar; quem executa é o próprio Dudu, com as mesmas regras dos comandos. Por isso a resposta de uma ação é a mesma do comando, e o convite continua pedindo confirmação no botão.
+Com `GROQ_API_KEY` no `.env`, qualquer mensagem sem link e sem `/` vai para um modelo de IA (GPT-OSS 120B na Groq, plano grátis). A IA só entende o pedido e escolhe qual ação do Dudu usar; quem executa é o próprio Dudu, com as mesmas regras dos comandos. Por isso a resposta de uma ação é a mesma do comando, e o convite continua pedindo confirmação no botão.
 
 - "anota que o buffet pediu o contrato até sexta" vira nota; "me lembra sexta às 18h de buscar o terno" vira lembrete; "o que tem na fila de vídeos?" lista a fila; "marca o 12 como visto" usa o número da lista.
 - Pergunta ou papo sem ação recebe uma resposta curta da IA.
@@ -120,7 +120,7 @@ Copie `.env.example` para `.env` e preencha:
 | `DAILY_SUMMARY_HOUR` | não | Hora do resumo diário (0 a 23). Padrão `8`; `off` desliga. |
 | `PACOTEVICIO_API_KEY` | não | Chave da API de rastreio ([pacotevicio.dev](https://pacotevicio.dev), plano grátis). Vazia desliga o `/rastrear`. |
 | `GROQ_API_KEY` | não | Chave da Groq ([console.groq.com/keys](https://console.groq.com/keys), grátis). Liga a conversa com IA. |
-| `GROQ_MODEL` | não | Modelo da Groq. Padrão `llama-3.3-70b-versatile`. |
+| `GROQ_MODEL` | não | Modelo da Groq. Padrão `openai/gpt-oss-120b`. |
 | `GEMINI_API_KEY` | não | Chave do Google AI Studio, usada como reserva se a Groq falhar (ou sozinha). |
 | `GEMINI_MODEL` | não | Modelo do Gemini. Padrão `gemini-flash-latest`. |
 | `PRICE_CHECK_INTERVAL` | não | Intervalo entre checagens de preço. Padrão `6h`, mínimo `30m`. |

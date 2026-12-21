@@ -129,7 +129,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	cfg.GroqAPIKey, cfg.GroqModel = get("GROQ_API_KEY"), get("GROQ_MODEL")
 	if cfg.GroqModel == "" {
-		cfg.GroqModel = "llama-3.3-70b-versatile"
+		cfg.GroqModel = "openai/gpt-oss-120b"
 	}
 	cfg.GeminiAPIKey, cfg.GeminiModel = get("GEMINI_API_KEY"), get("GEMINI_MODEL")
 	if cfg.GeminiModel == "" {
